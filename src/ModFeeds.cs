@@ -1,4 +1,4 @@
-// ModFeeds.cs (Revision 4)
+// ModFeeds.cs (Revision 5)
 // Find and read the data other Railroader mods share, and share your own. Every mod that carries this file uses one
 // shared list of feeds in the game, so a feed any mod publishes can be found and read by every other mod.
 //
@@ -17,6 +17,12 @@
 //      a car, a locomotive). A reader then shows them without knowing the mod:
 //      foreach (ModFeeds.ColumnValue v in ModFeeds.ValuesFor("station", industryId)) { v.Mod, v.Label, v.Text }
 //      Declare them when you publish (see COLUMNS below).
+//   6. Calls (Revision 5): a feed can also offer actions another mod may ask for, such as switching something on or
+//      off, or reading one thing with arguments. Look them up with ModFeeds.List() (FeedInfo.Calls: name, summary,
+//      args, returns) and make one with
+//      object answer = ModFeeds.Call("my-feed", "spray.set", new Dictionary<string, object> { { "car", id }, { "on", true } });
+//      then check answer["ok"] (a bool) and, when it is false, answer["error"] (a short code) and answer["message"].
+//      Declare them when you publish (see CALLS below). Call on the game's main thread.
 //
 // RULES (for a feed you publish)
 //   - Your read function returns plain data only: Dictionary<string, object>, List<object>, string, bool, int, long,
@@ -51,6 +57,28 @@
 //   A declaration that breaks a rule is refused whole (Publish false and refused says why); nothing half-published.
 //   Items that lack the value, hold another kind, or are an error entry are simply skipped for that thing.
 //
+// CALLS (Revision 5, optional)
+//   ModFeeds.Publish(id, read, title, mod, version, api, fields, columns, calls, call, out refused) takes the calls the feed
+//   offers, described as ModFeeds.CallInfo, and ONE function that runs them: Func<string, object, object> (action, args).
+//   new ModFeeds.CallInfo("spray.set", "Switch a car's Spray box on or off.", "{car, on, routeOnly}",
+//       new ModFeeds.CallArg("car", "string", "the car id"), new ModFeeds.CallArg("on", "bool", "true to spray"))
+//   - name: "<thing>.<verb>", two camelCase words joined by one dot ("spray.set", "spray.get"). A name that has shipped
+//     keeps its meaning; a changed meaning bumps the feed's api; a new call is added in the same api.
+//   - args: a dictionary of plain values (IDictionary<string, object>) or null. Each CallArg is a camelCase name, a type
+//     ("string", "bool", "int" or "number"), what it means, and whether it is required (default true). At most 12.
+//   - returns: one short line saying which keys a good answer carries besides the ones every answer has.
+//   - the call function never throws, runs on the game's main thread, changes only what the same player could change
+//     by clicking (the game's own write and authorization path), and answers a Dictionary<string, object>: "api" (int),
+//     "feed" (string), "ok" (bool), then on failure "error" (a short code) and "message" (a short sentence), on success
+//     the keys named by returns. The codes: unknown-action, bad-args, no-such-car (or another no-such-thing),
+//     not-authorized, host-only, wrong-thread, failed. A caller switches on the code, never on the message.
+//   - ModFeeds.Call answers the same shape for its own refusals ({ feed, ok: false, error, message }): error
+//     "no-such-feed" (the feed isn't loaded or offers no calls), "unknown-action" (a name the feed didn't declare; the
+//     function isn't run), "failed" (the function threw or gave no dictionary).
+//   - calls and call go together: calls without a function, or a function without calls, is refused whole.
+//   A mod without ModFeeds.cs can still make the call: the feed's own Api type has a public static
+//   Call(string action, object args) (see the house Mod Calls standard); ModFeeds only makes it findable.
+//
 // BEHAVIOR
 //   - A mod is its assembly. The first mod to publish an id keeps it; another mod publishing the same id gets false.
 //     Publishing again from the same mod (any copy of this file in that assembly) replaces its own entry.
@@ -82,7 +110,7 @@ namespace PassengerClasses
 {
     internal static class ModFeeds
     {
-        internal const int Revision = 4;
+        internal const int Revision = 5;
 
         private const string SlotKey = "ashenmare.feeds.v1";
         private const int MaxIdLength = 64;
@@ -104,15 +132,21 @@ namespace PassengerClasses
             internal readonly IDictionary<string, string> Fields;
             // The columns the feed declares (Revision 4); empty when it declares none.
             internal readonly IList<Column> Columns;
+            // The calls the feed offers (Revision 5); empty when it offers none.
+            internal readonly IList<CallInfo> Calls;
 
             internal FeedInfo(string id, string title, string mod, string version, int api,
-                              IDictionary<string, string> fields) : this(id, title, mod, version, api, fields, null) { }
+                              IDictionary<string, string> fields) : this(id, title, mod, version, api, fields, null, null) { }
 
             internal FeedInfo(string id, string title, string mod, string version, int api,
-                              IDictionary<string, string> fields, IList<Column> columns)
+                              IDictionary<string, string> fields, IList<Column> columns) : this(id, title, mod, version, api, fields, columns, null) { }
+
+            internal FeedInfo(string id, string title, string mod, string version, int api,
+                              IDictionary<string, string> fields, IList<Column> columns, IList<CallInfo> calls)
             {
                 Id = id; Title = title; Mod = mod; Version = version; Api = api; Fields = fields;
                 Columns = columns ?? new Column[0];
+                Calls = calls ?? new CallInfo[0];
             }
         }
 
@@ -125,7 +159,14 @@ namespace PassengerClasses
         // The same, with the columns the feed offers (Revision 4). False, with refused saying why, when a column breaks
         // a rule: nothing is published then, and an earlier entry of this mod's with that id stays as it was.
         internal static bool Publish(string id, Func<object> read, string title, string mod, string version, int api,
-                                     IDictionary<string, string> fields, IEnumerable<Column> columns, out string refused)
+                                     IDictionary<string, string> fields, IEnumerable<Column> columns, out string refused) =>
+            Publish(id, read, title, mod, version, api, fields, columns, null, null, out refused);
+
+        // The same, with the calls the feed offers and the one function that runs them (Revision 5; see CALLS in the
+        // header). Calls and call go together; a call that breaks a rule refuses the whole publish, as a column does.
+        internal static bool Publish(string id, Func<object> read, string title, string mod, string version, int api,
+                                     IDictionary<string, string> fields, IEnumerable<Column> columns,
+                                     IEnumerable<CallInfo> calls, Func<string, object, object> call, out string refused)
         {
             refused = null;
             try
@@ -136,6 +177,9 @@ namespace PassengerClasses
                     refused = CheckColumns(columns, out cols);
                     if (refused != null) return false;
                 }
+                List<Dictionary<string, object>> callList = null;
+                refused = CheckCalls(calls, call, out callList);
+                if (refused != null) return false;
                 refused = "the feed was refused (invalid id, no read function, id held by another mod, or the shared list can't be reached)";
                 if (!ValidId(id) || read == null || Owner.Length == 0) return false;
                 Dictionary<string, Dictionary<string, object>> slot = Slot(true);
@@ -150,6 +194,7 @@ namespace PassengerClasses
                     { "api", api }, { "fields", copy }, { "owner", Owner },
                 };
                 if (cols != null && cols.Count > 0) entry["columns"] = cols;
+                if (callList != null && callList.Count > 0) { entry["calls"] = callList; entry["call"] = call; }
                 lock (slot)
                 {
                     if (slot.TryGetValue(id, out Dictionary<string, object> held) && !IsMine(held)) return false;
@@ -195,7 +240,8 @@ namespace PassengerClasses
                             foreach (KeyValuePair<string, string> p in f) fields[p.Key] = p.Value;
                         list.Add(new FeedInfo(kv.Key, Get(e, "title") as string ?? kv.Key,
                                               Get(e, "mod") as string ?? "", Get(e, "version") as string ?? "",
-                                              Get(e, "api") is int a ? a : 0, fields, ParseColumns(Get(e, "columns"))));
+                                              Get(e, "api") is int a ? a : 0, fields, ParseColumns(Get(e, "columns")),
+                                              ParseCalls(Get(e, "calls"))));
                     }
                 }
                 list.Sort((x, y) => string.CompareOrdinal(x.Id, y.Id));
@@ -204,6 +250,150 @@ namespace PassengerClasses
             return list;
         }
 
+
+        // ---- Calls (Revision 5) ----
+
+        private static readonly string[] ArgTypes = { "string", "bool", "int", "number" };
+        private const int MaxCalls = 32, MaxArgs = 12, MaxSummary = 200, MaxReturns = 300, MaxMeaning = 200;
+
+        // One argument of a call. Immutable.
+        internal sealed class CallArg
+        {
+            internal readonly string Name, Type, Meaning;
+            internal readonly bool Required;
+            internal CallArg(string name, string type, string meaning, bool required = true)
+            { Name = name; Type = type; Meaning = meaning; Required = required; }
+        }
+
+        // One call a feed offers (see CALLS in the header). Immutable; Args is a copy.
+        internal sealed class CallInfo
+        {
+            internal readonly string Name, Summary, Returns;
+            internal readonly IList<CallArg> Args;
+            internal CallInfo(string name, string summary, string returns, params CallArg[] args)
+            {
+                Name = name; Summary = summary; Returns = returns;
+                Args = args == null ? new CallArg[0] : (CallArg[])args.Clone();
+            }
+        }
+
+        // "thing.verb": two camelCase words, one dot.
+        private static bool CallName(string n)
+        {
+            if (string.IsNullOrEmpty(n) || n.Length > 61) return false;
+            string[] parts = n.Split('.');
+            return parts.Length == 2 && CamelWord(parts[0], 30) && CamelWord(parts[1], 30);
+        }
+
+        private static string Check(CallInfo c)
+        {
+            if (c == null) return "a call is null";
+            if (!CallName(c.Name)) return "call name \"" + c.Name + "\" must be like \"spray.set\": two camelCase words joined by one dot";
+            string at = "call " + c.Name + ": ";
+            if (!Clean(c.Summary, MaxSummary)) return at + "summary must be 1 to " + MaxSummary + " characters, with no control characters or edge spaces";
+            if (!Clean(c.Returns, MaxReturns)) return at + "returns must be 1 to " + MaxReturns + " characters, with no control characters or edge spaces";
+            if (c.Args.Count > MaxArgs) return at + "at most " + MaxArgs + " args";
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (CallArg a in c.Args)
+            {
+                if (a == null) return at + "an arg is null";
+                if (!CamelWord(a.Name, 30)) return at + "arg name \"" + a.Name + "\" isn't camelCase";
+                if (!Has(ArgTypes, a.Type)) return at + "arg " + a.Name + ": type must be string, bool, int or number";
+                if (!Clean(a.Meaning, MaxMeaning)) return at + "arg " + a.Name + ": meaning must be 1 to " + MaxMeaning + " characters, with no control characters or edge spaces";
+                if (!seen.Add(a.Name)) return at + "arg " + a.Name + " is used twice";
+            }
+            return null;
+        }
+
+        // The reason the calls can't be published, or null; stored is the plain-data form.
+        private static string CheckCalls(IEnumerable<CallInfo> calls, Func<string, object, object> call, out List<Dictionary<string, object>> stored)
+        {
+            stored = null;
+            var list = new List<CallInfo>();
+            if (calls != null) foreach (CallInfo c in calls) list.Add(c);
+            if (list.Count == 0 && call == null) return null;
+            if (list.Count == 0) return "a call function needs its calls described";
+            if (call == null) return "calls need the function that runs them";
+            if (list.Count > MaxCalls) return "a feed may offer at most " + MaxCalls + " calls";
+            stored = new List<Dictionary<string, object>>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (CallInfo c in list)
+            {
+                string why = Check(c);
+                if (why != null) return why;
+                if (!names.Add(c.Name)) return "call " + c.Name + " is declared twice";
+                var args = new List<object>();
+                foreach (CallArg a in c.Args)
+                    args.Add(new Dictionary<string, object>(StringComparer.Ordinal)
+                        { { "name", a.Name }, { "type", a.Type }, { "required", a.Required }, { "meaning", a.Meaning } });
+                stored.Add(new Dictionary<string, object>(StringComparer.Ordinal)
+                    { { "name", c.Name }, { "summary", c.Summary }, { "returns", c.Returns }, { "args", args } });
+            }
+            return null;
+        }
+
+        // Reads the stored form back, trusting nothing: a call that isn't valid is left out.
+        private static IList<CallInfo> ParseCalls(object stored)
+        {
+            var list = new List<CallInfo>();
+            try
+            {
+                if (!(stored is List<Dictionary<string, object>> src)) return list;
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (Dictionary<string, object> d in src)
+                {
+                    if (d == null || list.Count >= MaxCalls) continue;
+                    var args = new List<CallArg>();
+                    if (Get(d, "args") is List<object> al)
+                        foreach (object o in al)
+                        {
+                            var ad = o as Dictionary<string, object>;
+                            args.Add(ad == null ? null : new CallArg(Get(ad, "name") as string, Get(ad, "type") as string,
+                                                                     Get(ad, "meaning") as string, !(Get(ad, "required") is bool r) || r));
+                        }
+                    var c = new CallInfo(Get(d, "name") as string, Get(d, "summary") as string, Get(d, "returns") as string, args.ToArray());
+                    if (Check(c) == null && seen.Add(c.Name)) list.Add(c);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        // Makes one call on a feed that offers it. Answers the feed's own dictionary, or { feed, ok: false, error, message }
+        // when the feed isn't loaded or offers no calls (no-such-feed), the action isn't one it declared (unknown-action;
+        // the feed's function is not run), or the function threw or didn't answer a dictionary (failed). Never throws.
+        // Call on the game's main thread; the feed's function does its own argument checks.
+        internal static object Call(string id, string action, object args)
+        {
+            Func<string, object, object> call = null; bool declared = false;
+            try
+            {
+                Dictionary<string, Dictionary<string, object>> slot = Slot(false);
+                if (slot != null && id != null)
+                    lock (slot)
+                        if (slot.TryGetValue(id, out Dictionary<string, object> e) && e != null)
+                        {
+                            call = Get(e, "call") as Func<string, object, object>;
+                            if (call != null && action != null && Get(e, "calls") is List<Dictionary<string, object>> cs)
+                                foreach (Dictionary<string, object> c in cs)
+                                    if (c != null && Get(c, "name") is string n && string.Equals(n, action, StringComparison.Ordinal)) { declared = true; break; }
+                        }
+            }
+            catch { call = null; }
+            if (call == null) return CallError(id, "no-such-feed", "the feed isn't loaded or offers no calls");
+            if (!declared) return CallError(id, "unknown-action", "the feed offers no call by that name");
+            try
+            {
+                object r = call(action, args);
+                if (r is IDictionary<string, object>) return r;
+                return CallError(id, "failed", "the call gave no answer");
+            }
+            catch (Exception e) { return CallError(id, "failed", "the call threw " + e.GetType().Name); }
+        }
+
+        private static Dictionary<string, object> CallError(string id, string code, string message) =>
+            new Dictionary<string, object>(StringComparer.Ordinal)
+                { { "feed", id ?? "" }, { "ok", false }, { "error", code }, { "message", message } };
 
         // ---- Columns (Revision 4) ----
 

@@ -1,4 +1,4 @@
-Passenger Classes 0.3.0 feeds (passenger-classes api 1, first-class api 1)
+Passenger Classes 0.4.3 feeds (passenger-classes api 1, first-class api 1)
 
 Two read-only feeds, for other mods and Railroad Books. Plain data (dictionaries, lists and numbers), main thread, changes nothing, a new
 answer every call (except `today` and `yesterday`: read-only objects that are handed out again until a figure changes; do not change them). Read them through Mod Feeds (ModFeeds.Read("passenger-classes")) or by reflection on PassengerClasses.Api.Read() and
@@ -57,6 +57,8 @@ The passenger-classes feed declares twelve Mod Feeds columns, so a reader that s
 | `fareLine` | bool | the Fare line in the car window, on or off; added in 0.2.0 |
 | `payBreakdown` | bool | the breakdown line a stop's payment gets, on or off; added in 0.2.0 |
 | `heatFarePercent` | int | the cold-weather fare effect as a percent of its set size (100 as set, 0 off); added in 0.2.0 |
+| `mixedCoachParlorPercent` | int | the share of a Coach-Parlor car's seats that is its parlor section, percent (33 default); added in 0.4.0 |
+| `mixedSleeperParlorPercent` | int | the same for a Sleeper-Parlor car (50 default); added in 0.4.0 |
 | `fareBase` | int | the coach fare up to 2 miles, dollars (1 as the game's); added in 0.3.0 |
 | `farePerMile` | number | the coach fare's rise for each mile past 2, dollars (7/48, about 0.1458, as the game's); added in 0.3.0 |
 | `fareCap` | int or null | the most a coach fare is, dollars (8 as the game's); null for Unlimited; added in 0.3.0 |
@@ -74,6 +76,8 @@ The passenger-classes feed declares twelve Mod Feeds columns, so a reader that s
 | `bagRackParlorLb` | int | the same for a parlor seat |
 | `bagRackSleeperLb` | int | the same for a sleeper berth |
 | `bagLuggageLb` | int | the luggage area of each car with seats, in pounds |
+| `refitLaborPercent` | int | a refit's labor as a percent of the first-class or sleeper car's price (10 default); added in 0.4.3 |
+| `refitLaborMinimum` | int | the least a refit's labor costs, in dollars (250 default); added in 0.4.3 |
 
 ## passenger-classes: cars
 
@@ -92,9 +96,15 @@ The passenger-classes feed declares twelve Mod Feeds columns, so a reader that s
 | `baggageCompartmentLb` | int | with baggage on, the pounds of the car's baggage compartment alone: a baggage car's or a combine's baggage end, 0 for a seated car without one (passenger and baggage cars only) |
 | `heatEffectPercent` | number | passenger cars, only while Realistic Steam and Fuel Use's passenger heat is on and the cold-weather fare moves this car's fare: the change as a signed percent of the fare now (-25 for an unheated coach in 20 F air, +4 for a heated one; with an inside temperature in the other mod's row, any figure between); added in 0.2.0 |
 | `heatEffect` | string | the same in words, `"cold car, fares -25%"` or `"heated, +4%"`; absent when the effect rounds to 0. Without Realistic Steam and Fuel Use's heat (not installed, its heat off or not readable) it is `"Heated"` in the cold months (November to March) and no fare moves; absent with Steam heat off |
-| `firstClassSeatsUsed` | int | riders aboard a parlor car (parlor cars only) |
-| `sleeperBerthsUsed` | int | riders aboard a sleeper car (sleeper cars only) |
-| `noRoomSinceArrival` | int | parlor cars: first-class riders who found no first-class room and rode coach, since this car last pulled into a station; sleeper cars: sleeper riders who found no berth, in the same time (parlor and sleeper cars only) |
+| `firstClassSeatsUsed` | int | riders aboard a parlor car (parlor cars only); on a mixed car, the riders in its parlor section |
+| `sleeperBerthsUsed` | int | riders aboard a sleeper car (sleeper cars only); on a Sleeper-Parlor, the riders in its sleeper section |
+| `mixed` | string | only on a Coach-Parlor or Sleeper-Parlor car: `coach-parlor` or `sleeper-parlor`. Its `class` is `parlor` and `firstClass` is true (and `sleeper` too on a Sleeper-Parlor in the first-class feed); `seats` and `seatsUsed` are the whole car. A mixed car always has this key and the five below, also before its first destination is set (then with nobody aboard; until 0.4.3 such a car had none of them); added in 0.4.0 |
+| `parlorSeats` | int | a mixed car: the seats in its parlor section; added in 0.4.0 |
+| `parlorSeatsUsed` | int | a mixed car: riders in its parlor section, by the class they boarded as (riders the car's saved note does not cover count as the car's lower class); added in 0.4.0 |
+| `otherClass` | string | a mixed car: its other section, `coach` or `sleeper`; added in 0.4.0 |
+| `otherSeats` | int | a mixed car: the seats (or berths) in its other section; added in 0.4.0 |
+| `otherSeatsUsed` | int | a mixed car: riders in its other section; added in 0.4.0 |
+| `noRoomSinceArrival` | int | parlor cars: first-class riders who found no first-class room and rode coach, since this car last pulled into a station; sleeper cars: sleeper riders who found no berth, in the same time (parlor and sleeper cars only). A Coach-Parlor counts as a parlor car here. A Sleeper-Parlor has both sections, so its figure is the two counts added together |
 
 ## passenger-classes: stations
 

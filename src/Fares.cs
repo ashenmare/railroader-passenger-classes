@@ -31,7 +31,7 @@ namespace PassengerClasses
 
         private static bool _heatDown;      // the heat fare stood down (it failed three times); reset on world load
 
-        internal static void ResetWorld() { _failures = 0; Pending.Clear(); _heatDown = false; _heatFailures = 0; _splitDown = false; _splitFailures = 0; _baseDown = false; _baseFailures = 0; _receipt = null; Heat.Reset(); Ride.Reset(); _rideKey = null; }
+        internal static void ResetWorld() { _secCar = null; _secOrigin = null; _secDest = null; _failures = 0; Pending.Clear(); _heatDown = false; _heatFailures = 0; _splitDown = false; _splitFailures = 0; _baseDown = false; _baseFailures = 0; _receipt = null; Heat.Reset(); Ride.Reset(); _rideKey = null; }
 
         // Multiplayer.Broadcast(string) is public static void: it logs the text, then shows it as a console alert on the host and sends it to every client; the game's own PayPassengerFare calls it for the payment line [load, optional]
         private static MethodInfo _broadcast;
@@ -92,10 +92,12 @@ namespace PassengerClasses
 
         // The game's own fare for each rider is read for every class (the feed's day book); the premium extra is worked out only for a
         // first-class or sleeper car.
-        internal static void QueuePrefix(PassengerStop __instance, out float __state)
+        internal static void QueuePrefix(PassengerStop __instance, out float __state, string originId, string destinationId, int count)
         {
             __state = float.NaN;
+            Boarding.RiderClass = -1;
             if (!Live) return;
+            if (Boarding.ServingMixed != 0) RiderBegin(originId, destinationId, count);      // a mixed car: this rider's class, before anything below asks for it
             bool premium = Boarding.ServingClass != 0 && Percent() > 100;
             if (!premium && Daily.Off && !HeatWanted() && !SplitWanted()) return;
             try { __state = Amount(__instance); }
@@ -123,6 +125,12 @@ namespace PassengerClasses
         private static int Percent() => Boarding.ServingClass == 2 ? Logic.SleeperFarePercent : Logic.FarePercent;
 
         internal static void QueuePostfix(PassengerStop __instance, float __state, string originId, string destinationId, int count, float bonusMultiplier)
+        {
+            try { QueueFare(__instance, __state, originId, destinationId, count, bonusMultiplier); }
+            finally { Boarding.RiderClass = -1; }      // the rider's section answered for this payment only
+        }
+
+        private static void QueueFare(PassengerStop __instance, float __state, string originId, string destinationId, int count, float bonusMultiplier)
         {
             if (!Live) return;
             if (!_baseDown && !Logic.FaresAreGames()) BaseFare(__instance, originId, destinationId, bonusMultiplier);     // before the reads below, so every part sees the set fare
@@ -157,6 +165,19 @@ namespace PassengerClasses
             if (Logic.BaggageRiders) bagFee = BagFee(__instance, originId, destinationId, count);
             if (!Daily.Off && (game > 0 || bagFee > 0)) DayFare(__instance, game, extra, bagFee, heat);
             if (SplitWanted()) Track(__instance, game, extra, heat, bagFee);
+            if (DebugLog.On && Boarding.ServingMixed != 0) LogSectionFare(__instance, originId, destinationId, count, float.IsNaN(__state), game, extra, heat);
+        }
+
+        // The debug log's line for a rider getting off a mixed car: the class the section book gave them (the car's lower class when the book does not cover them), the riders
+        // of their trip the car's marker read, how many of those were already paid in this step and how many stay, and the fare that class made: the game's own (after the coach
+        // fare settings), the class extra and the heat change. `game` is "none" when nothing asked for the fare to be read (no premium rider, day book, heat or breakdown).
+        private static void LogSectionFare(PassengerStop stop, string origin, string dest, int count, bool unread, double game, double extra, double heat)
+        {
+            int mixed = Boarding.ServingMixed;
+            DebugLog.Event(Main.Id, "section-fare", "stop", stop.identifier, "car", Boarding.Serving?.id, "mixed", Boarding.CarWord(mixed + 2), "class", Boarding.ClassWord(Boarding.ServingClass),
+                "lower", Boarding.ClassWord(Sections.UnknownClass(mixed)), "from", origin, "to", dest, "riders", count, "aboard", _secRead, "paidInStep", _secPaid,
+                "remaining", _secRead < 0 ? -1 : Math.Max(0, _secRead - _secPaid - count), "game", unread ? (object)"none" : game, "percent", Boarding.ServingClass == 0 ? 100 : Percent(), "extra", extra, "heat", heat,
+                "total", game + extra + heat);
         }
 
         // PassengerStop.QueuePayment's last parameter is named bonusMultiplier (a float) and the pending total _pendingPayment is a class, so its public float Amount can be written in place; QueuePayment adds the fare for one rider group once, whatever the count (always 1) [load]
@@ -258,6 +279,33 @@ namespace PassengerClasses
             return Ride.Alight(id, originId, destinationId, count, remaining, sumNow, atNow);
         }
         private static string _rideKey; private static int _rideRead, _ridePaid;
+
+        // A mixed car's rider gets off: the class they boarded as, from the book (Sections.cs), taken out of it. The same stale-marker allowance as the heat fare's ride book (C123): the
+        // car's own marker still holds every rider of the step, so riders already paid in the step (same car, pair and count read) are taken off the read. Never throws: a failure
+        // leaves the rider worked as the car's lower class (never overcharged) and counts as a boarding rule failure.
+        private static Car _secCar; private static string _secOrigin, _secDest; private static int _secRead, _secPaid;
+        // 0.4.2: a new step of a car (Boarding.ServePrefix) starts with nobody paid in it. The allowance above is only true inside one step (the marker is stale
+        // inside one LoadUnloadCar call, C123); kept across steps, the last step of one trip could be taken for the first step of the next (same car, same pair, same
+        // count read), which counted riders as paid who had not been and charged a first-class or sleeper rider the lower class. The heat fare's ride book keeps the
+        // same kind of allowance (_rideKey) and is forgotten with it.
+        internal static void StepBegin() { _secCar = null; _rideKey = null; }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RiderBegin(string originId, string destinationId, int count)
+        {
+            Car car = Boarding.Serving;
+            int lower = Sections.UnknownClass(Boarding.ServingMixed);
+            Boarding.RiderClass = lower;
+            try
+            {
+                int read = Aboard(car, originId, destinationId);
+                if (ReferenceEquals(car, _secCar) && _secOrigin == originId && _secDest == destinationId && read == _secRead) _secPaid += count;
+                else { _secCar = car; _secOrigin = originId; _secDest = destinationId; _secRead = read; _secPaid = 0; }
+                int remaining = read < 0 ? -1 : Math.Max(0, read - _secPaid - count);
+                Boarding.RiderClass = Sections.Alight(car.id, originId, destinationId, count, remaining, lower);
+            }
+            catch (Exception ex) { Failed("reading a rider's section", ex); }
+        }
 
         // How many riders from origin to destination the car's own passenger marker still holds (after the ones getting off were taken out); -1 when it cannot be read.
         // PassengerMarker.Groups is a public List<PassengerGroup> of structs with Origin, Destination (stop ids) and Count; GetPassengerMarker(car) is null for a car with no marker [load]

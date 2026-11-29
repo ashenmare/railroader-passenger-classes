@@ -31,7 +31,24 @@ namespace PassengerClasses
             return t;
         }
 
-        internal static void ForgetLine() { _kText = null; }
+        // The Fare line of a mixed car (a Coach-Parlor or a Sleeper-Parlor): its two classes, then the heat as the parlor section has it and the observation bonus.
+        // otherCls is 0 (coach) or 2 (sleeper). Kept like FareLine's own, so a window read every second allocates nothing while nothing changes.
+        private static string _mText; private static int _mOther, _mParlor, _mOtherFare, _mKind, _mHeat, _mObs, _mIn;
+        internal static string MixedLine(int otherCls, int parlorFarePercent, int otherFarePercent, int heatKind, int heatPercent, int obsPercent, int insideF = NoTemp)
+        {
+            if (_mText != null && _mOther == otherCls && _mParlor == parlorFarePercent && _mOtherFare == otherFarePercent && _mKind == heatKind && _mHeat == heatPercent && _mObs == obsPercent && _mIn == insideF) return _mText;
+            string t = "First class" + (parlorFarePercent != 100 ? " " + Signed(parlorFarePercent - 100) + "%" : "")
+                + (otherCls == 2 ? ", sleeper" : ", coach") + (otherCls == 2 && otherFarePercent != 100 ? " " + Signed(otherFarePercent - 100) + "%" : "");
+            if ((heatKind == 1 || heatKind == 2) && insideF != NoTemp) t += ", " + insideF.ToString(CultureInfo.InvariantCulture) + " F inside " + Signed(heatPercent) + "%";
+            else if (heatKind == 1) t += ", heated " + Signed(heatPercent) + "%";
+            else if (heatKind == 2) t += ", cold car " + Signed(heatPercent) + "%";
+            else if (heatKind == 3) t += ", Heated";
+            if (obsPercent != 0) t += ", observation " + Signed(obsPercent) + "%";
+            _mOther = otherCls; _mParlor = parlorFarePercent; _mOtherFare = otherFarePercent; _mKind = heatKind; _mHeat = heatPercent; _mObs = obsPercent; _mIn = insideF; _mText = t;
+            return t;
+        }
+
+        internal static void ForgetLine() { _kText = null; _mText = null; }
 
         private static string Signed(int n) => (n >= 0 ? "+" : "-") + Math.Abs(n).ToString(CultureInfo.InvariantCulture);
 

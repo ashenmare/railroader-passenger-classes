@@ -97,12 +97,13 @@ namespace PassengerClasses
             Classes.Resolved m = Boarding.ModelOf(car);
             if (m == null) return "";
             int cls = m.BoardClass;
-            int fare = cls == 2 ? Logic.SleeperFarePercent : cls == 1 ? Logic.FarePercent : 100;
-            double pct = Heat.Percent(car.id, cls, out bool heated, out double _, out double inside);
+            int fare = cls == 2 ? Logic.SleeperFarePercent : cls == 1 || cls >= 3 ? Logic.FarePercent : 100;
+            double pct = Heat.Percent(car.id, cls >= 3 ? 1 : cls, out bool heated, out double _, out double inside);       // a mixed car shows the parlor section's heat figure
             int hp = (int)Math.Round(pct, MidpointRounding.AwayFromZero);
             int kind = hp == 0 ? 0 : hp > 0 ? 1 : 2;       // the sign says it: a heated car can be cold inside, and the binary rule gives each sign its own kind anyway
             if (kind == 0 && Heat.IncludedWords() != null) kind = 3;
             int shown = double.IsNaN(inside) || kind == 0 ? Receipt.NoTemp : (int)Math.Round(Math.Max(-999, Math.Min(999, inside)), MidpointRounding.AwayFromZero);
+            if (cls >= 3) return Receipt.MixedLine(cls == 4 ? 2 : 0, fare, cls == 4 ? Logic.SleeperFarePercent : 100, kind, hp, Observation.BonusPercent(car), shown);
             return Receipt.FareLine(cls, fare, kind, hp, Observation.BonusPercent(car), shown);
         }
     }

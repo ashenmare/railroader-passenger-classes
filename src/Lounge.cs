@@ -43,6 +43,12 @@ namespace PassengerClasses
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static GameDateTime ClockNow() => TimeWeather.Now;
 
+        // A time as the game's clock seconds, for the debug log's line only (GameDateTime.TotalSeconds, CHECKS C24). Never throws: a game version without the member
+        // gives NaN in the line and the rule itself goes on.
+        private static double SecondsOf(GameDateTime t) { try { return Seconds(t); } catch (Exception) { return double.NaN; } }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static double Seconds(GameDateTime t) => t.TotalSeconds;
+
         internal static void OffsetPrefix(ref GameDateTime sourceGroupBoarded, int delta)
         {
             if (!Live || !Logic.LoungePatience || Logic.LoungeHours <= 0 || delta <= 0) return;
@@ -59,7 +65,8 @@ namespace PassengerClasses
                 GameDateTime now = ClockNow();
                 bool capped = later > now;
                 if (capped) later = now > sourceGroupBoarded ? now : sourceGroupBoarded;
-                if (DebugLog.On) DebugLog.Event(Main.Id, "lounge", "car", car.id, "lounge", true, "hours", Logic.LoungeHours, "capped", capped);
+                // was and now: the boarding time the game would have put on the platform group and the one it gets (the game's clock in seconds), added: the hours between
+                if (DebugLog.On) DebugLog.Event(Main.Id, "lounge", "car", car.id, "lounge", true, "hours", Logic.LoungeHours, "capped", capped, "was", SecondsOf(sourceGroupBoarded), "now", SecondsOf(later), "added", (SecondsOf(later) - SecondsOf(sourceGroupBoarded)) / 3600.0);
                 sourceGroupBoarded = later;
             }
             catch (Exception e)

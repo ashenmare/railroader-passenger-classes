@@ -36,6 +36,52 @@ namespace PassengerClasses
             return null;
         }
 
+        // ---- the mixed twins (0.4.0): one car, two classes ----
+        // Coach-Parlor (a parlor section and a coach section) on each stock coach the first-class twins are built from, and Sleeper-Parlor (a sleeper section and a
+        // parlor section) on the Palace Car. Own prefixes, and a list of their own: Logic.Cars is the one-class twins, which the refit, the pricing of those and the
+        // Data.rl check read, so the mixed cars are not in it. Ids are permanent once posted (a save names them).
+        internal const string CoachParlorPrefix = "ashenmare/cp-", SleeperParlorPrefix = "ashenmare/sp-";
+        internal static readonly string[][] MixedCars =
+        {
+            new[] { "rr/pb-pullman-lw-wood-19xx", "ashenmare/cp-pb-pullman-lw-wood-19xx" },
+            new[] { "rr/pb-osgbrad-lightweight-steel-1915", "ashenmare/cp-pb-osgbrad-lightweight-steel-1915" },
+            new[] { "rr/pb-pullman-heavyweight-early", "ashenmare/cp-pb-pullman-heavyweight-early" },
+            new[] { "rr/pbo-pullman-heavyweight-early", "ashenmare/cp-pbo-pullman-heavyweight-early" },
+            new[] { "rr/pb-pullman-heavyweight-early", "ashenmare/sp-pb-pullman-heavyweight-early" },
+        };
+
+        // 0 not a mixed twin, 1 Coach-Parlor, 2 Sleeper-Parlor.
+        internal static int MixedOfId(string id) =>
+            id == null ? 0 : id.StartsWith(CoachParlorPrefix, StringComparison.Ordinal) ? 1 : id.StartsWith(SleeperParlorPrefix, StringComparison.Ordinal) ? 2 : 0;
+
+        // What Data.rl bakes in for the total seats, as a percent of the stock car's (a definition is read once at load, so the total is not a setting).
+        // Coach-Parlor 90: a third of the car at the parlor twin's 70 and two thirds at the coach's 100 (33 x 70 + 67 x 100 = 90.1). Sleeper-Parlor 70: both twins are 70 of the
+        // same body (35 berths, 35 seats on the Palace Car), so the mix is too.
+        internal const int CoachParlorSeatPercent = 90, SleeperParlorSeatPercent = 70;
+        // The share of the car's seats that is the parlor section. Settings move only this split, never the total.
+        internal const int DefaultCoachParlorShare = 33, DefaultSleeperParlorShare = 50, MinMixedShare = 10, MaxMixedShare = 90;
+        internal static int CoachParlorShare = DefaultCoachParlorShare, SleeperParlorShare = DefaultSleeperParlorShare;
+        internal static void ApplyMixed(int coachParlor, int sleeperParlor)
+        {
+            CoachParlorShare = Clamp(coachParlor, MinMixedShare, MaxMixedShare);
+            SleeperParlorShare = Clamp(sleeperParlor, MinMixedShare, MaxMixedShare);
+        }
+
+        // The parlor section's seats in a mixed car of `total` seats: the share, to the nearest (halves up), at least one and leaving at least one. A car of
+        // fewer than two seats has no split (all parlor).
+        internal static int ParlorSeats(int total, int sharePercent)
+        {
+            if (total < 2) return Math.Max(0, total);
+            int p = (int)(((long)total * Clamp(sharePercent, MinMixedShare, MaxMixedShare) * 2 + 100) / 200);
+            return p < 1 ? 1 : p > total - 1 ? total - 1 : p;
+        }
+
+        // The listed price of a mixed twin: the stock car's, at the blend of the two classes' price percents by the parlor section's share, to the nearest $10.
+        // `otherPercent` is 100 for a coach and the sleeper price percent for a sleeper section. The blend is rounded to a whole percent (halves up) and then priced
+        // as Price does, so Data.rl can write the same sum.
+        internal static int MixedPricePercent(int sharePercent, int parlorPricePercent, int otherPricePercent) =>
+            (int)(((long)sharePercent * parlorPricePercent + (long)(100 - sharePercent) * otherPricePercent + 50) / 100);
+
         // ---- the settings ----
 
         internal const int DefaultSharePercent = 15, MinSharePercent = 0, MaxSharePercent = 100;

@@ -2,7 +2,7 @@
 
 **Nexus Mods** https://www.nexusmods.com/railroader/mods/2412
 
-This is the source of Passenger Classes 0.3.0. The ready-made zip is on the Nexus page.
+This is the source of Passenger Classes 0.4.3. The ready-made zip is on the Nexus page.
 
 Built for Railroader 0.6.3.
 
@@ -52,6 +52,35 @@ HOW A CAR GETS ITS CLASS (the first that says something wins, one field at a tim
   patience: the game drops a rider who waits to transfer more than 4 hours after boarding, and these wait 1 hour longer (a setting). It moves
   the time the game reads, so it adds to Patient Passengers' and Station Upgrades' own extra time. Off by default ("Lounge cars" in the settings).
 - Baggage: see below. Off by default ("Riders bring baggage" in the settings).
+
+MIXED CARS: COACH-PARLOR AND SLEEPER-PARLOR
+Two more cars in the Equipment window: a "(Coach-Parlor)" version of each stock coach, and a "Palace Car (Sleeper-Parlor)". One car holds two classes. The Coach-Parlor
+has a parlor section and a coach section; the Sleeper-Parlor a sleeper section and a parlor section. They are bought, not refitted. Railroads ran such combination cars on
+branch lines: a short local cannot fill a whole parlor (15% of a crowd wants first class, so a parlor runs part empty by design), so one car carried a parlor end and a coach end.
+- Seats. The total is in the car, the same on every computer: a Coach-Parlor has 90% of the stock car's seats (a third of the car at the first-class twin's 70% and two thirds
+  at a coach's 100%): 54 on the open platform coach (stock 60), 75 on the steel coach (84), 45 on the heavyweight coach (50), 22 on the observation car (25). The Sleeper-Parlor
+  has 35, the Palace Car's 70% (the first-class twin and the sleeper twin are both 70% of that body). The Equipment window shows the whole car's seats; it has no description line
+  for cars, so the name says what the car is.
+- The split is a setting, on the host's computer only. "Coach-Parlor car: parlor section" is 33% of the seats (18 of 54, 25 of 75, 15 of 45, 7 of 22), "Sleeper-Parlor car: parlor
+  section" is 50% (18 parlor seats and 17 berths). The sections are rounded to the nearest seat and each keeps at least one. Changing it moves the split of cars already running; it never
+  changes the total.
+- Boarding is each section's own class rule. The parlor section takes first-class riders before anyone, as a parlor car does, and takes only them (and sleeper riders no berth is held
+  for). The coach section boards like a coach, and holds back what the parlor seats anywhere at the stop are waiting for. The sleeper section takes only sleeper riders. A section is full
+  at its own size even when the car has seats left in the other. The riders of the stop being left count as getting off.
+- Fares go by the section a rider sat in: first-class riders pay the first-class fare, coach riders the coach fare, sleeper riders the sleeper fare, with the heat, the observation bonus,
+  the baggage allowance and the breakdown line working on each rider's own class. Heat uses each class's own figures. The Fare line in the car window names both classes
+  ("First class +100%, coach") and shows the parlor section's heat figure.
+- Price is the stock car's at the blend of its two classes' prices by the split: 107% for the Coach-Parlor and 130% for the Sleeper-Parlor at the defaults (it follows the first-class
+  and sleeper price settings, and the split setting). Refit does not offer the mixed cars. They are not in a class menu list: choosing a class for their model in the right-click menu
+  makes every car of it a plain car of that class, with the seats it has.
+- The mod keeps its own note of which section each rider boarded in, since the game keeps no class for a rider. The note is saved with the car (one short line in the car's own save
+  data, about 70 bytes for a full car and under 1 KB on the stock map), so after loading a save riders aboard still pay the class they boarded as. The game's own passenger count is the truth: if the note is
+  missing, unreadable, or holds more or fewer riders than are aboard, the riders it does not cover count as the lower fare (a Coach-Parlor's coach, a Sleeper-Parlor's
+  parlor) until they get off, so a rider the note does not cover is never charged the higher fare. The note is trusted for the riders it names. If the car ran for a while without the mod's boarding rule (the mod left out for a session, the model made a plain class and put back, or the rule stood down after an error), riders who boarded then between the same two stations as a saved parlor or sleeper run pay that class. That is more money for you, never less. Only the host reads and writes it. Removing the mod leaves the line in the car, unused. Riders who leave a car by a transfer take their place in
+  the note with the oldest riders of their trip. In the feed a mixed car's class is parlor, with `mixed`, `parlorSeats`, `parlorSeatsUsed`, `otherClass`, `otherSeats` and `otherSeatsUsed`
+  added (FEEDS.md); the first-class feed gets no new keys.
+- Every player in multiplayer needs it (it adds car definitions). The host decides boarding, fares and the split. Remove the mod only after selling the mixed cars, as for the twins.
+- Not seen in the game yet: the cars in the Equipment window, the two sections filling and paying, and the Fare line's words.
 
 ## Coach fare
 Three settings own the coach fare, the one every other class is a percent of. The game's is $1 up to 2 miles, rising in a straight line to $8 at 50 miles, then $8
@@ -199,7 +228,9 @@ it is on in all, now, and it stays on after a restart until you turn it off. Whi
 game session, Documents\Railroader\Logs\ashenmare-debug-<date>-<time>.log (Linux/Proton: the same folder inside the
 game's Proton prefix). To report a bug: turn it on, play until it happens, turn it off, and send the session's files (the newest ones). Each
 line is a time, the mod, what it decided and the numbers it used: the class each car model got and why, who boarded and what
-they paid, who was turned away and why, the observation bonus, a class change. It holds no chat, no player or company names, and
+they paid, who was turned away and why, the observation bonus, a class change, the price and the brake figure a car was given,
+which section of a Coach-Parlor or Sleeper-Parlor a rider boarded and paid in, and the note saved with such a car. The row
+always shows the switch as it is now, and saving your other settings leaves it alone. It holds no chat, no player or company names, and
 this mod's lines carry no home folder, account name, machine name, Steam id or address (a path is cut to what follows
 Railroader). A file stops at 5 MB and the next one starts. Files older than 7 days go, and the oldest go once they pass 100 MB together. With the setting off nothing is
 written and nothing extra runs.
@@ -233,29 +264,41 @@ train rows. The railroad's totals are always whole, and the day says when the ro
 - Not tested in multiplayer.
 
 ## Removing it
-Sell your first-class and sleeper cars first. A car whose definition is missing is dropped when the game loads and is gone after the next
+Sell your first-class, sleeper, Coach-Parlor and Sleeper-Parlor cars first. A car whose definition is missing is dropped when the game loads and is gone after the next
 save, with a message from the game. The rest of the save is unaffected. Class choices and settings stay in the mod's folder.
 
 ## Changes
+0.4.3:
+Added: Coach-Parlor cars, one car with a parlor section and a coach section.
+Added: a Sleeper-Parlor Palace Car, with a sleeper section and a parlor section.
+Added: each section boards and pays by its own class.
+Added: two settings for how much of a mixed car is its parlor section.
+Added: the debug log shows prices, brakes, the Auto Engineer's hold and the mixed cars' sections.
+Added: the refit labor settings in the feed for other mods.
+Fixed: saving your settings no longer turns the shared debug log off when this mod had no saved settings yet.
+Fixed: settings are saved safely, so a crash can't lose them.
+Fixed: a crash can no longer leave a broken debug switch file.
+Fixed: a failure while drawing the station window's passenger table no longer blanks the tab.
+Changed: updated the mod feed code.
 0.3.0:
-Added the coach fare as three settings: the fare up to 2 miles, the rise a mile past that, and a cap with an Unlimited step. The defaults are the game's own fares.
+Added: the coach fare as three settings, the fare up to 2 miles, the rise a mile past that, and a cap with an Unlimited step. The defaults are the game's own fares.
 0.2.0: First release.
-Added classes for every passenger car, set by the player, a pack file or the built-in table.
-Added the observation bonus for every observation car.
-Added coach brakes for every passenger and baggage car.
-Added sleeper riders on long trips only.
-Added lounge cars that give transferring riders more patience.
-Added riders' baggage with baggage-car room and an excess fee.
-Added the stock baggage car to the shop.
-Added today and yesterday figures to the feed for Railroad Books.
-Added First and Sleeper columns to the station window.
-Added refit of a coach to first class or a sleeper, and back.
-Added the First Class twins under their old ids.
-Added steam heat: unheated cars earn less in the cold, heated cars a little more.
-Added a fare that follows the car's inside temperature over each rider's ride.
-Added Steam heat and Cold-weather fares settings.
-Added a Fare line to a passenger car's window.
-Added a console line with the fare by class and heat when a stop pays.
+Added: classes for every passenger car, set by the player, a pack file or the built-in table.
+Added: the observation bonus for every observation car.
+Added: coach brakes for every passenger and baggage car.
+Added: sleeper riders on long trips only.
+Added: lounge cars that give transferring riders more patience.
+Added: riders' baggage with baggage-car room and an excess fee.
+Added: the stock baggage car to the shop.
+Added: today and yesterday figures to the feed for Railroad Books.
+Added: First and Sleeper columns to the station window.
+Added: refit of a coach to first class or a sleeper, and back.
+Added: the First Class twins under their old ids.
+Added: steam heat, where unheated cars earn less in the cold and heated cars a little more.
+Added: a fare that follows the car's inside temperature over each rider's ride.
+Added: Steam heat and Cold-weather fares settings.
+Added: a Fare line to a passenger car's window.
+Added: a console line with the fare by class and heat when a stop pays.
 
 ## Building
 

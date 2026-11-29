@@ -40,6 +40,8 @@ namespace PassengerClasses
         public int loungeHours = Logic.DefaultLoungeHours;
         public int convertParlorPercent = Logic.DefaultConvertParlorPercent;
         public int convertSleeperPercent = Logic.DefaultConvertSleeperPercent;
+        public int mixedCoachParlorPercent = Logic.DefaultCoachParlorShare;
+        public int mixedSleeperParlorPercent = Logic.DefaultSleeperParlorShare;
         public int heatFarePercent = Logic.DefaultHeatFarePercent;
         public int fareBase = Logic.DefaultFareBase;
         public double farePerMile = Logic.DefaultFarePerMile;
@@ -181,6 +183,7 @@ namespace PassengerClasses
                         v.observationPercent, v.sleeperMiles, v.readPackFiles, v.loungePatience, v.baggageRiders);
             Logic.ApplyBaggage(v.bagNearCoachLb, v.bagNearFirstLb, v.bagNearSleeperLb, v.bagFarPercent, v.bagExcessPercent, v.bagFeePer100, v.bagRackLb, v.bagRackParlorLb, v.bagRackSleeperLb, v.bagLuggageLb, v.loungeHours);
             Logic.ApplyConversion(v.convertParlorPercent, v.convertSleeperPercent);
+            Logic.ApplyMixed(v.mixedCoachParlorPercent, v.mixedSleeperParlorPercent);
             Logic.ApplyHeat(v.heatFarePercent);
             Logic.ApplyFares(v.fareBase, v.farePerMile, v.fareCap);
             Logic.ApplySteamHeat(v.steamHeat);
@@ -238,23 +241,27 @@ namespace PassengerClasses
         // that can't be read is left alone.
         private static void MirrorDebug(bool on)
         {
+            string tmp = null;
             try
             {
                 if (_settingsPath == null || !File.Exists(_settingsPath)) return;
                 JObject o = JObject.Parse(File.ReadAllText(_settingsPath));
                 if (o.TryGetValue("debugLog", StringComparison.OrdinalIgnoreCase, out JToken t) && t.Type == JTokenType.Boolean && (bool)t == on) return;
                 o["debugLog"] = on;
-                string tmp = _settingsPath + ".tmp";
+                tmp = _settingsPath + ".tmp";
                 File.WriteAllText(tmp, o.ToString(Formatting.Indented));
-                File.Delete(_settingsPath);
-                File.Move(tmp, _settingsPath);
+                if (File.Exists(_settingsPath)) File.Replace(tmp, _settingsPath, null); else File.Move(tmp, _settingsPath);
             }
-            catch (Exception e) { Log?.Warning("Passenger Classes: couldn't update the debug log row in settings.json: " + PathClean.CleanText(e.Message)); }
+            catch (Exception e)
+            {
+                try { if (tmp != null && File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }      // no temp file left beside the settings (as the settings section's own save)
+                Log?.Warning("Passenger Classes: couldn't update the debug log row in settings.json: " + PathClean.CleanText(e.Message));
+            }
         }
 
         // The switch changed (any mod): what the log remembers between lines starts again, so the next lines say where things stand.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void DebugChanged() => Boarding.DebugReset();
+        private static void DebugChanged() { Boarding.DebugReset(); Brakes.DebugReset(); Pricing.DebugReset(); }
 
         // Every setting the decisions run on, so the arithmetic in the log can be checked against the numbers it ran on.
         internal static void LogSettings(string name) =>
@@ -263,7 +270,7 @@ namespace PassengerClasses
                 "obs", Logic.ObservationPercent, "steamHeat", Logic.SteamHeat, "heatFarePercent", Logic.HeatFarePercent, "fareBase", Logic.FareBase, "farePerMile", Logic.FarePerMile, "fareCap", Logic.FareCap, "fareLine", Logic.FareLine, "payBreakdown", Logic.PayBreakdown, "convParlor", Logic.ConvertParlorPercent, "convSleeper", Logic.ConvertSleeperPercent,
                 "packFiles", Logic.ReadPackFiles, "classMenu", Logic.ClassMenu, "refitPercent", Logic.RefitLaborPercent, "refitMinimum", Logic.RefitLaborMinimum, "lounge", Logic.LoungePatience, "loungeHours", Logic.LoungeHours, "bags", Logic.BaggageRiders,
                 "bagCoach", Logic.BagNearCoach, "bagFirst", Logic.BagNearFirst, "bagSleeper", Logic.BagNearSleeper, "bagFar", Logic.BagFarPercent,
-                "bagExcess", Logic.BagExcessPercent, "bagFee", Logic.BagFeePer100, "bagRack", Logic.BagRackLb, "bagRackFirst", Logic.BagRackParlorLb, "bagRackSleeper", Logic.BagRackSleeperLb, "bagLuggage", Logic.BagLuggageLb);
+                "bagExcess", Logic.BagExcessPercent, "bagFee", Logic.BagFeePer100, "bagRack", Logic.BagRackLb, "bagRackFirst", Logic.BagRackParlorLb, "bagRackSleeper", Logic.BagRackSleeperLb, "bagLuggage", Logic.BagLuggageLb, "mixedCP", Logic.CoachParlorShare, "mixedSP", Logic.SleeperParlorShare);
 
         public void OnWorldLoad() { NewWorld(); try { DebugWorld(); } catch (Exception) { } }
 
@@ -497,9 +504,9 @@ namespace PassengerClasses
             string version = v == null ? "" : v.Major + "." + v.Minor + "." + v.Build;
             var fields = new Dictionary<string, string>
             {
-                { "settings", "the settings in force: sharePercent, farePercent, pricePercent (first class), sleeperSharePercent, sleeperFarePercent, sleeperPricePercent, observationPercent (the whole-train bonus as a percent), sleeperMiles (the shortest trip with sleeper riders), convertParlorPercent and convertSleeperPercent (the share of its seats a coach keeps when the player makes it a parlor or a sleeper), steamHeat (the whole heat feature, on or off), fareBase, farePerMile and fareCap (the coach fare: dollars up to 2 miles, dollars a mile past that, and the most; fareCap is null for Unlimited), fareLine and payBreakdown (the car window's Fare line and the stop payment's breakdown line, on or off), heatFarePercent (the cold-weather fare effect, a percent of its set size, 0 off), readPackFiles, loungePatience and loungeHours (the lounge rule), baggageRiders and the bag settings (bagNearCoachLb, bagNearFirstLb, bagNearSleeperLb, bagFarPercent, bagExcessPercent, bagFeePer100, bagRackLb, bagRackParlorLb, bagRackSleeperLb, bagLuggageLb)" },
+                { "settings", "the settings in force: sharePercent, farePercent, pricePercent (first class), sleeperSharePercent, sleeperFarePercent, sleeperPricePercent, observationPercent (the whole-train bonus as a percent), sleeperMiles (the shortest trip with sleeper riders), convertParlorPercent and convertSleeperPercent (the share of its seats a coach keeps when the player makes it a parlor or a sleeper), mixedCoachParlorPercent and mixedSleeperParlorPercent (the share of a Coach-Parlor's or a Sleeper-Parlor's seats that is its parlor section), steamHeat (the whole heat feature, on or off), fareBase, farePerMile and fareCap (the coach fare: dollars up to 2 miles, dollars a mile past that, and the most; fareCap is null for Unlimited), fareLine and payBreakdown (the car window's Fare line and the stop payment's breakdown line, on or off), heatFarePercent (the cold-weather fare effect, a percent of its set size, 0 off), readPackFiles, loungePatience and loungeHours (the lounge rule), baggageRiders and the bag settings (bagNearCoachLb, bagNearFirstLb, bagNearSleeperLb, bagFarPercent, bagExcessPercent, bagFeePer100, bagRackLb, bagRackParlorLb, bagRackSleeperLb, bagLuggageLb), refitLaborPercent and refitLaborMinimum (a refit's labor: a percent of the first-class or sleeper car's price, and the least it costs in dollars)" },
                 { "classes", "the class words a car can have" },
-                { "cars", "each passenger car, and each car with a class (baggage cars): id (car id), definition (definition id), class, classSource (default, built-in, pack file or player), observation, and for a passenger car seats and seatsUsed; baggageLb when a pack gave the car a baggage figure; for a first-class or sleeper car firstClassSeatsUsed or sleeperBerthsUsed and noRoomSinceArrival (riders of its class who found no seat or berth since it last pulled into a station); heatEffectPercent and heatEffect (words) when the cold-weather fare moves this passenger car's fare now; heatEffect alone, \"Heated\", in the cold months when Realistic Steam and Fuel Use's heat is not in play" },
+                { "cars", "each passenger car, and each car with a class (baggage cars): id (car id), definition (definition id), class, classSource (default, built-in, pack file or player), observation, and for a passenger car seats and seatsUsed; baggageLb when a pack gave the car a baggage figure; for a first-class or sleeper car firstClassSeatsUsed or sleeperBerthsUsed and noRoomSinceArrival (riders of its class who found no seat or berth since it last pulled into a station); heatEffectPercent and heatEffect (words) when the cold-weather fare moves this passenger car's fare now; heatEffect alone, \"Heated\", in the cold months when Realistic Steam and Fuel Use's heat is not in play; for a mixed twin (a Coach-Parlor or Sleeper-Parlor) class is parlor and mixed says which, with parlorSeats, parlorSeatsUsed, otherClass (coach or sleeper), otherSeats and otherSeatsUsed, and firstClassSeatsUsed (and sleeperBerthsUsed on a Sleeper-Parlor) count that section's riders" },
                 { "today", "the game day so far, from the host's own boarding and fares: day, known, partial, total (the whole railroad), stations and trains, each with boarded riders by class, gameFare and extra and heatFare by class, bagFees, paid (not on a train), left-behind counts (noRoom, noBerth, heldForBags, gaveUp) and the fare band of each (bands); stationsFull and trainsFull when a day passed the row limits. Counting starts at a world load; nothing is saved" },
                 { "yesterday", "the game day before, the same shape; known is false until a midnight has passed since the load, and on a client" },
                 { "stations", "each station: id, industryId, name, waiting (people waiting, all destinations), firstClassWaiting and sleeperWaiting (how many of them want that class; the host's count), firstClassNoRoom and sleeperNoBerth (riders who wanted that class and rode a lower one, since the last train pulled in), and with baggage on heldByBaggage (riders left waiting because their bags did not fit)" },
@@ -567,6 +574,8 @@ namespace PassengerClasses
                 SettingField.Int("sleeperPricePercent", "Sleeper car price (% of the stock car)", Logic.DefaultSleeperPricePercent, Logic.MinPricePercent, Logic.MaxPricePercent, 5, true, "What a sleeper car costs."),
                 SettingField.Int("convertParlorPercent", "A coach made a parlor keeps this % of its seats", Logic.DefaultConvertParlorPercent, Logic.MinConvertPercent, Logic.MaxConvertPercent, 5, true, "From the right-click menu. Cars built as parlors keep theirs."),
                 SettingField.Int("convertSleeperPercent", "A coach made a sleeper keeps this % of its seats as berths", Logic.DefaultConvertSleeperPercent, Logic.MinConvertPercent, Logic.MaxConvertPercent, 5, true, "From the right-click menu."),
+                SettingField.Int("mixedCoachParlorPercent", "Coach-Parlor car: parlor section (% of its seats)", Logic.DefaultCoachParlorShare, Logic.MinMixedShare, Logic.MaxMixedShare, 5, true, "The rest is coach seats."),
+                SettingField.Int("mixedSleeperParlorPercent", "Sleeper-Parlor car: parlor section (% of its seats)", Logic.DefaultSleeperParlorShare, Logic.MinMixedShare, Logic.MaxMixedShare, 5, true, "The rest is berths."),
                 SettingField.Int("sleeperMiles", "Sleeper riders: trips of at least (miles)", Logic.DefaultSleeperMiles, Logic.MinSleeperMiles, Logic.MaxSleeperMiles, 5, true, "Shorter trips have no sleeper riders."),
                 SettingField.Int("observationPercent", "Observation car bonus (% of every fare in the train)", Logic.DefaultObservationPercent, Logic.MinObservationPercent, Logic.MaxObservationPercent, 5, true, "The game's own is 120."),
                 SettingField.Bool("steamHeat", "Steam heat", true, true, "Heated cars in the cold, and fares that follow."),
@@ -590,7 +599,10 @@ namespace PassengerClasses
                 SettingField.Int("bagRackParlorLb", "Baggage: racks, parlor car (lb per seat)", Logic.DefaultBagRackParlorLb, Logic.MinBagRackLb, Logic.MaxBagRackLb, 5, true, "What a first-class car holds of its own riders' bags."),
                 SettingField.Int("bagRackSleeperLb", "Baggage: racks, sleeper car (lb per berth)", Logic.DefaultBagRackSleeperLb, Logic.MinBagRackLb, Logic.MaxBagRackLb, 5, true, "What a sleeper holds of its own riders' bags."),
                 SettingField.Int("bagLuggageLb", "Baggage: luggage area in each car (lb)", Logic.DefaultBagLuggageLb, Logic.MinBagLuggageLb, Logic.MaxBagLuggageLb, 50, true, "Holds its own riders' bags past the racks."),
-                SettingField.Bool("debugLog", "Debug log (for bug reports)", false, true, "Writes Documents/Railroader/Logs; send the file with a bug report."),
+                // The row is a Mirror of the shared switch (SettingsSection Revision 11): it always shows the live switch, and a Save writes it only when the player
+                // changed it here. Without that, a player with no settings.json yet saw the row off while the shared log was on, and saving any other setting wrote
+                // debugLog false and switched the shared log off for every mod.
+                SettingField.Bool("debugLog", "Debug log (for bug reports)", false, true, "Writes a file in Documents/Railroader/Logs to send with a bug report.").Mirror(() => DebugLog.On ? 1 : 0),
             };
             _section = new SettingsSection("Passenger Classes", settingsPath, fields, Main.Applied, m => Main.Log?.Warning("Passenger Classes: " + m), null);
             PreferencesModsTab.Add(harmony, b => (_section as SettingsSection)?.Build(b, true), m => Main.Log?.Warning("Passenger Classes: " + m));

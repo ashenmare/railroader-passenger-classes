@@ -19,7 +19,25 @@ namespace PassengerClasses
         private static int _failures;
         private static Action<Car> _set;
 
-        internal static void ResetWorld() { _failures = 0; }
+        internal static void ResetWorld() { _failures = 0; DebugReset(); }
+
+        // What the debug log last said for each car (the force given), in the car itself and in the Auto Engineer's plan: a line is written when it changes, never each
+        // time the plan asks. Starts again at a world load and when the switch changes.
+        private static readonly System.Collections.Generic.Dictionary<string, float> CarMem = new System.Collections.Generic.Dictionary<string, float>(StringComparer.Ordinal);
+        private static readonly System.Collections.Generic.Dictionary<string, float> PlanMem = new System.Collections.Generic.Dictionary<string, float>(StringComparer.Ordinal);
+        internal static void DebugReset() { CarMem.Clear(); PlanMem.Clear(); }
+
+        // The debug log's line for a car given the coach brake: where (the car's own figure, or the Auto Engineer's stopping plan), the car's type and class, its empty
+        // weight, the force the game worked out (0.7 of the weight) and the force given (0.9 of it).
+        private static void LogBrake(System.Collections.Generic.Dictionary<string, float> mem, string where, Car car, float game, float given)
+        {
+            string id = car.id;
+            if (id == null || (mem.TryGetValue(id, out float seen) && seen == given)) return;
+            mem[id] = given;
+            Classes.Resolved m = Boarding.ModelOf(car);
+            DebugLog.Event(Main.Id, "brake", "where", where, "car", id, "model", car.DefinitionInfo?.Identifier, "type", car.CarType.ToString(), "class", m == null ? "-" : Classes.Words[m.Cls],
+                "weight", car.Definition.WeightEmpty, "game", game, "force", given);
+        }
 
         // Car.SetNominalBrakingRatio() is private, void: it sets the private float nominalBrakingForce from the car type (locomotive 1.0, coach or baggage 0.9, tender 0.8, anything else 0.7) times Definition.WeightEmpty; Car setup calls it once [load]
         // RolloutPlantBuilder.NominalBrakingForceLbs(Car car) is private static, float: the same sum for the Auto Engineer's stopping plan [load]
@@ -71,14 +89,26 @@ namespace PassengerClasses
         internal static void CarPostfix(Car __instance, ref float ___nominalBrakingForce)
         {
             if (!Live) return;
-            try { if (Wants(__instance)) ___nominalBrakingForce = Logic.CoachBrake(__instance.Definition.WeightEmpty); }
+            try
+            {
+                if (!Wants(__instance)) return;
+                float game = ___nominalBrakingForce;
+                ___nominalBrakingForce = Logic.CoachBrake(__instance.Definition.WeightEmpty);
+                if (DebugLog.On) LogBrake(CarMem, "car", __instance, game, ___nominalBrakingForce);
+            }
             catch (Exception e) { Failed("setting a car's brakes", e); }
         }
 
         internal static void RolloutPostfix(Car car, ref float __result)
         {
             if (!Live) return;
-            try { if (Wants(car)) __result = Logic.CoachBrake(car.Definition.WeightEmpty); }
+            try
+            {
+                if (!Wants(car)) return;
+                float game = __result;
+                __result = Logic.CoachBrake(car.Definition.WeightEmpty);
+                if (DebugLog.On) LogBrake(PlanMem, "plan", car, game, __result);
+            }
             catch (Exception e) { Failed("planning a stop", e); }
         }
 

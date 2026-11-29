@@ -143,32 +143,47 @@ namespace PassengerClasses
         {
             builder.VScrollView(delegate (UIPanelBuilder scroll)
             {
-                scroll.RebuildOnInterval(1f);
-                IReadOnlyDictionary<string, PassengerStop.WaitingInfo> waiting = passengerStop.Waiting;
-                bool none = waiting.Count == 0;
-                int number = 0;
-                foreach (KeyValuePair<string, PassengerStop.WaitingInfo> kv in waiting) number += kv.Value.Total;
-                string text = none ? "no passengers" : number.Pluralize("passenger");
-                scroll.AddLabel(passengerStop.DisplayName + " has " + text + " waiting.");
-                scroll.Spacer(8f);
-                if (none) return;
-                bool cols = Active();
-                string[] head = cols ? HeadCols : HeadGame;
-                float[] widths = cols ? WidthCols : WidthGame;
-                scroll.HStack(delegate (UIPanelBuilder h)
+                // The whole body is inside a try: this closure runs once inside the prefix and then again every second from the game's own
+                // rebuild, where a throw would blank the tab with nothing counted; and a throw in the first run would send the prefix to the game's own method, which
+                // then draws a second table under what is already here. A failure is counted (three stand the columns down, and the next rebuild draws the game's cells).
+                try
                 {
-                    for (int i = 0; i < head.Length; i++) Cell(h, head[i], widths[i]);
-                });
-                List<string[]> table = TableRows(passengerStop, cols, TimeWeather.Now, out bool total);
-                for (int r = 0; r < table.Count; r++)
-                {
-                    string[] cells = table[r];
-                    if (total && r == table.Count - 1) scroll.AddHRule();
-                    scroll.HStack(delegate (UIPanelBuilder row)
+                    scroll.RebuildOnInterval(1f);
+                    IReadOnlyDictionary<string, PassengerStop.WaitingInfo> waiting = passengerStop.Waiting;
+                    bool none = waiting.Count == 0;
+                    int number = 0;
+                    foreach (KeyValuePair<string, PassengerStop.WaitingInfo> kv in waiting) number += kv.Value.Total;
+                    string text = none ? "no passengers" : number.Pluralize("passenger");
+                    scroll.AddLabel(passengerStop.DisplayName + " has " + text + " waiting.");
+                    scroll.Spacer(8f);
+                    if (none) return;
+                    bool cols = Active();
+                    // the rows are worked out before any of the table is drawn, so if the columns' rows fail the table falls back to the game's own cells, whole
+                    List<string[]> table; bool total;
+                    try { table = TableRows(passengerStop, cols, TimeWeather.Now, out total); }
+                    catch (Exception e)
                     {
-                        for (int i = 0; i < cells.Length; i++) Cell(row, cells[i], widths[i]);
+                        if (!cols) throw;
+                        Failed("working out the station window's rows", e);
+                        cols = false; table = TableRows(passengerStop, false, TimeWeather.Now, out total);
+                    }
+                    string[] head = cols ? HeadCols : HeadGame;
+                    float[] widths = cols ? WidthCols : WidthGame;
+                    scroll.HStack(delegate (UIPanelBuilder h)
+                    {
+                        for (int i = 0; i < head.Length; i++) Cell(h, head[i], widths[i]);
                     });
+                    for (int r = 0; r < table.Count; r++)
+                    {
+                        string[] cells = table[r];
+                        if (total && r == table.Count - 1) scroll.AddHRule();
+                        scroll.HStack(delegate (UIPanelBuilder row)
+                        {
+                            for (int i = 0; i < cells.Length; i++) Cell(row, cells[i], widths[i]);
+                        });
+                    }
                 }
+                catch (Exception e) { Failed("drawing the station window's passenger table", e); }
             });
         }
 

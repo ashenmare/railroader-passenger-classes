@@ -31,6 +31,7 @@ namespace PassengerClasses
         internal sealed class Decl
         {
             internal int Cls = -1;                      // a class above
+            internal int Mixed;                         // built-in table only: 1 a Coach-Parlor twin, 2 a Sleeper-Parlor twin (Logic.MixedOfId); never from a file or a choice
             internal int Obs = -1;                      // 1 an observation car, 0 not one
             internal int AtOtherEnd = -1;               // 1 the platform is at the car's F end (the game's test is "not F")
             internal int Seats = -1;                    // the seats the car has as a parlor or a sleeper, when the pack says (wins over the conversion percent)
@@ -48,10 +49,13 @@ namespace PassengerClasses
             internal int Seats, NativeSeats, PackSeats = -1, NativeCls, CompartmentLb;   // the car's seats; pounds its baggage compartment holds (the declared figure, else a baggage slot; 0 for a car with no class)
             internal bool Obs, AtOtherEnd;
             internal int ObsFrom, BaggageLb;
+            // 0 an ordinary car, 1 a Coach-Parlor twin, 2 a Sleeper-Parlor twin: one car holding two classes (Sections.cs). Only the built-in table says so, and only while the player's
+            // choice and the pack's file say nothing about the class: a car given a class by either is a plain car of that class, whole.
+            internal int Mixed;
             // True for a car the game's own brake rule would treat as a freight car: any class at all is a coach or baggage car.
             internal bool CoachBrakes => Cls != None;
-            // 0 coach (or anything unclassed), 1 first class, 2 sleeper: what Boarding serves.
-            internal int BoardClass => Cls == Parlor ? 1 : Cls == Sleeper ? 2 : 0;
+            // 0 coach (or anything unclassed), 1 first class, 2 sleeper: what Boarding serves; 3 a Coach-Parlor and 4 a Sleeper-Parlor twin (Mixed): both sections, served one class at a time.
+            internal int BoardClass => Mixed > 0 ? 2 + Mixed : Cls == Parlor ? 1 : Cls == Sleeper ? 2 : 0;
         }
 
         // ---- the built-in table ----
@@ -87,7 +91,9 @@ namespace PassengerClasses
         {
             var d = new Decl();
             int byId = Logic.ClassOfId(id);                 // twins: first class 1 -> parlor, sleeper 2
-            if (byId == 1) d.Cls = Parlor;
+            int mixed = Logic.MixedOfId(id);
+            if (mixed > 0) { d.Cls = Parlor; d.Mixed = mixed; }        // the class word of a mixed twin is its premium one; Mixed says it holds two
+            else if (byId == 1) d.Cls = Parlor;
             else if (byId == 2) d.Cls = Sleeper;
             else
             {
@@ -120,6 +126,7 @@ namespace PassengerClasses
             else if (pack != null && pack.Cls >= 0) { r.Cls = pack.Cls; r.ClsFrom = 2; }
             else if (b.Cls >= 0) { r.Cls = b.Cls; r.ClsFrom = 1; }
             else { r.Cls = hasPassengerSlot ? Coach : None; r.ClsFrom = 0; }
+            r.Mixed = r.ClsFrom == 1 && b.Mixed > 0 && hasPassengerSlot ? b.Mixed : 0;
             if (player != null && player.Obs >= 0) { r.Obs = player.Obs == 1; r.ObsFrom = 3; }
             else if (pack != null && pack.Obs >= 0) { r.Obs = pack.Obs == 1; r.ObsFrom = 2; }
             else if (b.Obs >= 0) { r.Obs = b.Obs == 1; r.ObsFrom = 1; }

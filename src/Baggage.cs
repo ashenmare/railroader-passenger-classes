@@ -49,6 +49,21 @@ namespace PassengerClasses
             {
                 PassengerGroup g = groups[i];
                 if (g.Origin == null || g.Destination == null || g.Count <= 0) continue;
+                if (cls >= 3)
+                {   // a mixed car: the group's riders by the class they boarded as (Sections.cs), each at their own class's allowance
+                    SectionsSave.Look(car, cls - 2);
+                    int pair = 0;
+                    for (int j = 0; j < groups.Count; j++) if (groups[j].Origin == g.Origin && groups[j].Destination == g.Destination) pair += groups[j].Count;
+                    Sections.Split(car.id, g.Origin, g.Destination, pair, g.Count, Sections.UnknownClass(cls - 2), SplitScratch);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        if (SplitScratch[k] <= 0) continue;
+                        int ak = AllowanceOf(g.Origin, g.Destination, k);
+                        st.Normal += SplitScratch[k] * (double)ak;
+                        st.Excess += SplitScratch[k] * Logic.ExcessLb(ak);
+                    }
+                    continue;
+                }
                 int a = AllowanceOf(g.Origin, g.Destination, cls);
                 st.Normal += g.Count * (double)a;
                 st.Excess += g.Count * Logic.ExcessLb(a);
@@ -63,7 +78,16 @@ namespace PassengerClasses
         }
 
         // The car's racks by its class, its luggage area, and the two together (what its own riders' normal bags may fill before they overflow into a baggage room).
-        internal static double Racks(Car car) { Classes.Resolved r = Boarding.ModelOf(car); return r == null ? 0 : Logic.RackLb(r.Seats, r.BoardClass); }
+        private static readonly int[] SplitScratch = new int[3];
+        // A mixed car's racks are each section's seats at that section's figure (the parlor section's seats at the parlor figure, the rest at the coach or sleeper one).
+        internal static double Racks(Car car)
+        {
+            Classes.Resolved r = Boarding.ModelOf(car);
+            if (r == null) return 0;
+            if (r.BoardClass < 3) return Logic.RackLb(r.Seats, r.BoardClass);
+            int parlor = Logic.ParlorSeats(r.Seats, r.BoardClass == 4 ? Logic.SleeperParlorShare : Logic.CoachParlorShare);
+            return Logic.RackLb(parlor, 1) + Logic.RackLb(r.Seats - parlor, r.BoardClass == 4 ? 2 : 0);
+        }
         internal static double Luggage(Car car) { Classes.Resolved r = Boarding.ModelOf(car); return r == null ? 0 : Logic.LuggageLb(r.Seats); }
         internal static double Rack(Car car) => Racks(car) + Luggage(car);
         private static int SeatsOfCar(Car car) { Classes.Resolved r = Boarding.ModelOf(car); return r == null ? 0 : r.Seats; }

@@ -24,7 +24,7 @@ namespace PassengerClasses
     //  - FindCars (postfix): the game's own list of the cars it is about to serve at this stop, kept for its first-class cars.
     //  - AllocateWaitingPassengersForDestinations (prefix and postfix): the boarding itself. The prefix narrows the destinations the
     //    game may pick from and caps how many it takes; the game's own body then runs unchanged. The postfix books who boarded.
-    // Nothing is saved. The counts live here, per station and destination, and a world load starts them again from the share.
+    // Nothing of the shares is saved: the counts live here, per station and destination, and a world load starts them again from the share. (A mixed car's section book is: SectionsSave.cs.)
     //
     // Everything here names game types, so Main reaches it only through NoInlining trampolines inside a try.
     internal static class Boarding
@@ -33,7 +33,13 @@ namespace PassengerClasses
         private static int _failures;
 
         private static Car _cur;            // the car LoadUnloadCar is serving
-        private static int _curClass;       // 0 coach, 1 first class, 2 sleeper
+        private static int _curClass;       // 0 coach, 1 first class, 2 sleeper (a mixed car: the class of the boarding being made, see AllocatePrefix)
+        private static int _curMixed;       // the serving car is a mixed twin: 1 Coach-Parlor, 2 Sleeper-Parlor, else 0
+        // A mixed car's riders aboard by class when its step began, and who boarded since: the game works a whole step on a local copy of the car's marker and writes it back at
+        // the end, so inside a step the car's own marker is stale and the sections' free seats are worked from these. Valid only while the car is being served.
+        private static readonly int[] _stepBase = new int[3], _stepAdd = new int[3];
+        private static bool _stepValid;
+        internal static int RiderClass = -1;    // the class of the rider being paid on a mixed car (Fares.RiderBegin), else -1
         private static bool _narrowed;      // this boarding went through the prefix's narrowing
         private static bool _fcHere, _slHere;   // a first-class / sleeper car is at the stop being served
 
@@ -86,10 +92,10 @@ namespace PassengerClasses
 
         internal static void ResetWorld()
         {
-            _failures = 0; _cur = null; _curClass = 0; _narrowed = false; _fcHere = false; _slHere = false;
+            _failures = 0; _cur = null; _curClass = 0; _curMixed = 0; RiderClass = -1; _narrowed = false; _fcHere = false; _slHere = false; Sections.Reset();
             FcAt.Clear(); SlAt.Clear(); Crowds.Clear(); Narrow.Clear(); TotalBefore.Clear(); ResSlFor.Clear(); ResFcFor.Clear();
             Visits.Clear(); NoRoomByCar.Clear(); FcSeats.Clear(); SlBerths.Clear(); Union.Clear(); MilesByIds.Clear(); Baggage.ResetWorld();
-            _leadFor = null; _leadId = null; _leadName = null; Daily.Reset();
+            _leadFor = null; _leadId = null; _leadName = null; Daily.Reset(); SectionsSave.ResetWorld();
             DebugReset();
         }
 
@@ -99,7 +105,8 @@ namespace PassengerClasses
         private static readonly Dictionary<string, int> BagHeldMem = new Dictionary<string, int>(StringComparer.Ordinal);
         private static readonly Dictionary<string, int> FitFor = new Dictionary<string, int>(StringComparer.Ordinal);
         private static int _dbgMax, _dbgCap;      // the game's own maximum for this boarding, and the cap the rule put on it
-        internal static void DebugReset() { RefusedMem.Clear(); BagHeldMem.Clear(); Observation.DebugReset(); }
+        private static readonly Dictionary<Car, PassengerStop> NoWorkMem = new Dictionary<Car, PassengerStop>();      // the stop each car's no-work line was last written for
+        internal static void DebugReset() { RefusedMem.Clear(); BagHeldMem.Clear(); NoWorkMem.Clear(); Observation.DebugReset(); }
 
         // PassengerStop.LoadUnloadCar(Car, int) is private and serves one stopped passenger car: it unloads (each rider's fare goes through QueuePayment), then loads through LoadOne [load]
         // PassengerStop.FindCars(TrainController trainController, bool requireStopped = true) is private and returns the HashSet of the passenger cars at the stop (the stopped ones, or every one when requireStopped is false) and the cars coupled to them; CheckForCars calls it once a step with the default, HasWorkFor with requireStopped false [load]
@@ -131,6 +138,27 @@ namespace PassengerClasses
             if (typeof(Car).GetField("id") == null || typeof(Car).GetField("id").FieldType != typeof(string)) return "Car.id";
             PropertyInfo w = ps.GetProperty("Waiting");
             if (w == null || w.PropertyType != typeof(IReadOnlyDictionary<string, PassengerStop.WaitingInfo>)) return "PassengerStop.Waiting";
+            // the mixed cars' members (C125: the one-boarding-a-call loop and the one-rider-a-call payment exist under these names; C126: the car's key-value object and the
+            // string values the section note is kept in), so a game version without one is a clean stand-down at load, not three failures in play
+            if (AccessTools.Method(ps, "LoadOne") == null) return "PassengerStop.LoadOne";
+            if (AccessTools.Method(ps, "UnloadOne") == null) return "PassengerStop.UnloadOne";
+            if (AccessTools.Method(typeof(PassengerMarker), "AddPassengers") == null) return "PassengerMarker.AddPassengers";
+            return ResolveNote();
+        }
+
+        // Car.KeyValueObject is a public field whose string indexer reads and assigns a Value; Value.String(string) and Value.Null() make one, Value.Type and Value.StringValue read one [load]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string ResolveNote()
+        {
+            FieldInfo kvo = typeof(Car).GetField("KeyValueObject");
+            if (kvo == null) return "Car.KeyValueObject";
+            PropertyInfo item = kvo.FieldType.GetProperty("Item", new[] { typeof(string) });
+            Type val = item?.PropertyType;
+            if (item == null || item.GetGetMethod() == null || item.GetSetMethod() == null) return "Car.KeyValueObject[string]";
+            MethodInfo mkS = val.GetMethod("String", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null), mkN = val.GetMethod("Null", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            if (mkS == null || mkS.ReturnType != val || mkN == null || mkN.ReturnType != val) return "KeyValue.Runtime.Value.String";
+            PropertyInfo sv = val.GetProperty("StringValue");
+            if (val.GetField("Type") == null || sv == null || sv.PropertyType != typeof(string)) return "KeyValue.Runtime.Value.StringValue";
             return null;
         }
 
@@ -239,7 +267,7 @@ namespace PassengerClasses
         internal static void LogWorld()
         {
             var shared = TrainController.Shared;
-            int cars = 0, pax = 0, fc = 0, sl = 0;
+            int cars = 0, pax = 0, fc = 0, sl = 0, mixed = 0;
             if (shared != null)
                 foreach (Car c in shared.Cars)
                 {
@@ -247,8 +275,9 @@ namespace PassengerClasses
                     if (c.IsPassengerCar()) pax++;
                     int k = Logic.ClassOfId(c.DefinitionInfo?.Identifier);
                     if (k == 1) fc++; else if (k == 2) sl++;
+                    if (Logic.MixedOfId(c.DefinitionInfo?.Identifier) > 0) mixed++;
                 }
-            DebugLog.Event(Main.Id, "world", "host", Game.State.StateManager.IsHost, "cars", cars, "passenger", pax, "twinFirstClass", fc, "twinSleeper", sl);
+            DebugLog.Event(Main.Id, "world", "host", Game.State.StateManager.IsHost, "cars", cars, "passenger", pax, "twinFirstClass", fc, "twinSleeper", sl, "twinMixed", mixed);
         }
 
         private static void SetSeats(CarDefinition def, int seats)
@@ -274,10 +303,23 @@ namespace PassengerClasses
             foreach (string id in ChosenScratch) ApplyModel(id);
         }
 
+        // The car's boarding class: 0 coach, 1 first class, 2 sleeper, 3 Coach-Parlor, 4 Sleeper-Parlor (Classes.Resolved.BoardClass).
         internal static int ClassOf(Car car)
         {
             Classes.Resolved r = ModelOf(car);
             return r == null ? 0 : r.BoardClass;
+        }
+
+        // Whether a car of boarding class `bc` has a section of class `cls` (1 first class, 2 sleeper): a Coach-Parlor has a parlor section, a Sleeper-Parlor a parlor and a sleeper one.
+        internal static bool InClass(int bc, int cls) => bc == cls || (bc == 3 && cls == 1) || (bc == 4 && (cls == 1 || cls == 2));
+
+        // Says which car is being served and, for a mixed twin, that it is one: its class until a boarding or a payment says better is the lower-fare one (never overcharge).
+        private static void SetServing(Car car)
+        {
+            _cur = car;
+            int bc = ClassOf(car);
+            _curMixed = bc >= 3 ? bc - 2 : 0;
+            _curClass = _curMixed > 0 ? Sections.UnknownClass(_curMixed) : bc;
         }
 
         // ---- the sleeper distance ----
@@ -324,7 +366,8 @@ namespace PassengerClasses
         private static int SleeperShare(PassengerStop stop, string dest) => Logic.SleeperShareFor(MilesTo(stop, dest), Logic.SleeperMiles, Logic.SleeperSharePercent);
 
         // The class of the car now being served: 0 coach, 1 first class, 2 sleeper (Fares reads it too).
-        internal static int ServingClass => _curClass;
+        internal static int ServingClass => RiderClass >= 0 ? RiderClass : _curClass;
+        internal static int ServingMixed => _curMixed;
         internal static Car Serving => _cur;
 
         private static void Failed(string what, Exception e)
@@ -335,16 +378,17 @@ namespace PassengerClasses
             if (_failures >= 3 && Live)
             {
                 Live = false;
-                _cur = null; _curClass = 0; _narrowed = false;
+                _cur = null; _curClass = 0; _curMixed = 0; RiderClass = -1; _narrowed = false;
                 Main.WarnOnce("board-down", "Passenger Classes: boarding stands down until the next world load; first-class and sleeper cars load like coaches");
             }
         }
 
-        internal static void ServePrefix(Car car)
+        internal static void ServePrefix(PassengerStop __instance, Car car)
         {
-            _cur = null; _curClass = 0; _leadFor = null;
+            _cur = null; _curClass = 0; _curMixed = 0; RiderClass = -1; _leadFor = null; _stepValid = false;
+            Fares.StepBegin();
             if (!Live) return;
-            try { _cur = car; _curClass = ClassOf(car); if (Logic.BaggageRiders) Baggage.StartServe(); }
+            try { SetServing(car); if (_curMixed != 0) StartStep(__instance, car); if (Logic.BaggageRiders) Baggage.StartServe(); }
             catch (Exception e) { Failed("serving a car", e); }
         }
 
@@ -356,7 +400,12 @@ namespace PassengerClasses
                 try { Baggage.Recompute(_cur); }
                 catch (Exception e) { Failed("counting a car's baggage", e); }
             }
-            _cur = null; _curClass = 0; _narrowed = false; _leadFor = null;
+            if (_cur != null && _curMixed != 0 && Live)
+            {   // a mixed car's section book, written to the car's key once, at the end of its step, when it changed (SectionsSave.cs)
+                try { SectionsSave.Flush(_cur); }
+                catch (Exception e) { Failed("saving a car's sections", e); }
+            }
+            _cur = null; _curClass = 0; _curMixed = 0; RiderClass = -1; _narrowed = false; _leadFor = null; _stepValid = false;
         }
 
         // requireStopped false is the game's own HasWorkFor looking at cars that may be moving: not a step of the stop, so it changes nothing here.
@@ -385,7 +434,7 @@ namespace PassengerClasses
             if (result == null) return;
             foreach (Car c in result)
             {
-                if (ClassOf(c) != cls) continue;
+                if (!InClass(ClassOf(c), cls)) continue;
                 list.Add(c);
                 if (!PrevScratch.Contains(c)) NoRoomByCar[c.id] = 0;
             }
@@ -407,26 +456,73 @@ namespace PassengerClasses
                 int seats = _capacity(__instance, car) - m.TotalPassengers;
                 if (seats <= 0) return;
                 if (!WouldBoard(__instance, car, m.Destinations, seats)) __result = false;
+                if (DebugLog.On && !__result) LogNoWork(__instance, car, m.Destinations, seats);
             }
             catch (Exception e) { Failed("asking whether a car has work at a stop", e); }
         }
+
+        // The debug log's line for the Auto Engineer's hold: the game said this car has work here (free seats and somebody waiting for its destinations) and the boarding rule
+        // would board nobody, so the answer was turned to no work. Written once for a car at a stop (the game asks every tick while the train stands), again after a train pulls in.
+        private static void LogNoWork(PassengerStop stop, Car car, HashSet<string> destinations, int seats)
+        {
+            if (NoWorkMem.TryGetValue(car, out PassengerStop last) && ReferenceEquals(last, stop)) return;
+            NoWorkMem[car] = stop;
+            int waiting = 0;
+            IReadOnlyDictionary<string, PassengerStop.WaitingInfo> w = stop.Waiting;
+            foreach (string d in destinations) if (w.TryGetValue(d, out PassengerStop.WaitingInfo wi)) waiting += wi.Total;
+            DebugLog.Event(Main.Id, "no-work", "stop", stop.identifier, "car", car.id, "class", CarWord(ClassOf(car)), "seatsFree", seats, "waiting", waiting, "game", true, "work", false);
+        }
+
+        // A car's boarding class in words, the mixed twins by their own names.
+        internal static string CarWord(int boardClass) => boardClass == 4 ? "sleeper-parlor" : boardClass == 3 ? "coach-parlor" : ClassWord(boardClass);
 
         private static bool _dry;
         private static readonly Dictionary<string, Logic.Crowd> DryCrowds = new Dictionary<string, Logic.Crowd>(StringComparer.Ordinal);
         private static bool WouldBoard(PassengerStop stop, Car car, HashSet<string> destinations, int seats)
         {
-            Car oldCur = _cur; int oldClass = _curClass; bool oldNarrowed = _narrowed;
+            Car oldCur = _cur; int oldClass = _curClass, oldMixed = _curMixed; bool oldNarrowed = _narrowed;
             try
             {
-                _cur = car; _curClass = ClassOf(car); _dry = true;
+                SetServing(car); _dry = true;
                 int max = seats; HashSet<string> d = destinations;
                 AllocatePrefix(stop, ref max, ref d);
                 return !_narrowed || (Narrow.Count > 0 && max > 0);      // the rule did not apply (or failed): the game's own answer stands
             }
-            finally { _dry = false; _cur = oldCur; _curClass = oldClass; _narrowed = oldNarrowed; }
+            finally { _dry = false; _cur = oldCur; _curClass = oldClass; _curMixed = oldMixed; _narrowed = oldNarrowed; }
         }
 
+        // LoadOne asks Allocate once per boarding and stops the car's loading for the step when it returns 0; UnloadOne pays one rider at a time from the first matching marker group; the marker keeps no class [load]
+        // A mixed twin boards one class at a time: each call the game makes tries the car's sections in order (Coach-Parlor: parlor, then coach; Sleeper-Parlor: sleeper, then
+        // parlor), the first with a free seat in its section that the rule lets board somebody. Each attempt is the ordinary rule for that class (AllocateBody), with the boarding
+        // capped to the section's free seats; so a parlor section boards first-class riders before anyone, as a parlor car does, and the other section as a coach (or a sleeper)
+        // does. A call the sections cannot serve leaves nothing to board (the game's loop for the car ends). Every other car goes straight to the one rule, as before.
         internal static void AllocatePrefix(PassengerStop __instance, ref int maximum, ref HashSet<string> destinations)
+        {
+            if (_curMixed == 0 || !Live || _cur == null || destinations == null) { AllocateBody(__instance, ref maximum, ref destinations); return; }
+            _narrowed = false;
+            int lower = Sections.UnknownClass(_curMixed);
+            try
+            {
+                int first = _curMixed == 2 ? 2 : 1, second = _curMixed == 2 ? 1 : 0;
+                for (int k = 0; k < 2; k++)
+                {
+                    int cls = k == 0 ? first : second;
+                    int room = SectionFree(__instance, _cur, cls);
+                    if (room <= 0) continue;
+                    int max = Math.Min(maximum, room);
+                    HashSet<string> d = destinations;
+                    _curClass = cls;
+                    AllocateBody(__instance, ref max, ref d);
+                    if (!_narrowed) { _curClass = lower; return; }       // the rule failed (counted, warned): the game's own boarding stands, written down as the lower class
+                    if (Narrow.Count > 0 && max > 0) { maximum = max; destinations = d; return; }
+                }
+                _curClass = lower;
+                Narrow.Clear(); destinations = Narrow; maximum = 0; _narrowed = true;
+            }
+            catch (Exception e) { _narrowed = false; _curClass = lower; Failed("the mixed car's sections", e); }
+        }
+
+        private static void AllocateBody(PassengerStop __instance, ref int maximum, ref HashSet<string> destinations)
         {
             _narrowed = false;
             if (!Live || _cur == null || destinations == null) return;
@@ -437,7 +533,7 @@ namespace PassengerClasses
                 _fcHere = fcCars != null && fcCars.Count > 0;
                 _slHere = slCars != null && slCars.Count > 0;
                 bool bags = Logic.BaggageRiders;
-                if (_curClass == 0 && !_fcHere && !_slHere && !bags) return;     // no premium car at this stop and no baggage rule: the game's own boarding, untouched
+                if (_curClass == 0 && _curMixed == 0 && !_fcHere && !_slHere && !bags) return;     // no premium car at this stop and no baggage rule: the game's own boarding, untouched
                 IReadOnlyDictionary<string, PassengerStop.WaitingInfo> waiting = __instance.Waiting;
                 if (!Crowds.TryGetValue(__instance, out Dictionary<string, Logic.Crowd> crowds)) Crowds[__instance] = crowds = new Dictionary<string, Logic.Crowd>();
                 if (_dry)
@@ -447,8 +543,8 @@ namespace PassengerClasses
                     crowds = DryCrowds;
                 }
                 TotalBefore.Clear(); ResSlFor.Clear(); ResFcFor.Clear(); Narrow.Clear(); FitFor.Clear();
-                if (_curClass == 0) SeatsFree(__instance, fcCars, FcSeats); else FcSeats.Clear();
-                SeatsFree(__instance, slCars, SlBerths);
+                if (_curClass == 0) SeatsFree(__instance, fcCars, FcSeats, 1); else FcSeats.Clear();
+                SeatsFree(__instance, slCars, SlBerths, 2);
                 // The held-back seats are worked out for every destination the premium cars name, in one order, each car's free seats
                 // spent once in all, so a coach for one destination holds back what the others' riders leave of the same seats.
                 Union.Clear(); SlBerths.AddDestinationsTo(Union); FcSeats.AddDestinationsTo(Union);
@@ -525,7 +621,7 @@ namespace PassengerClasses
 
         // The seats (or berths) the cars of one class at this stop still have: capacity less the riders who stay aboard. The riders
         // getting off here are leaving, so their seats count as free (they are unloaded two a step while the others load).
-        private static void SeatsFree(PassengerStop stop, List<Car> cars, Budget into)
+        private static void SeatsFree(PassengerStop stop, List<Car> cars, Budget into, int cls)
         {
             into.Clear();
             if (cars == null) return;
@@ -534,14 +630,81 @@ namespace PassengerClasses
                 PassengerMarker? m = car.GetPassengerMarker();
                 if (!m.HasValue) continue;
                 int free = _capacity(stop, car) - (m.Value.TotalPassengers - m.Value.CountPassengersForStop(stop.identifier));
+                if (ClassOf(car) >= 3) free = Math.Min(free, SectionFreeOf(stop, car, m.Value, cls));      // a mixed twin holds back only its own section's free seats
                 if (free > 0) into.Add(free, m.Value.Destinations);
             }
+        }
+
+        // ---- the sections of a mixed twin ----
+        // The parlor section is the car's seats times the setting (Logic.ParlorSeats); the rest is the other section (coach, or sleeper berths). A section's free seats are its size
+        // less the riders of that class aboard who stay past this stop (Sections.Staying: the book of who boarded as what, cut to the car's own marker).
+        private static readonly List<Sections.Pair> PairScratch = new List<Sections.Pair>();
+        private static readonly int[] StayScratch = new int[3];
+
+        internal static int ParlorSeatsOf(Car car, int total) => Logic.ParlorSeats(total, ClassOf(car) == 4 ? Logic.SleeperParlorShare : Logic.CoachParlorShare);
+
+        // PassengerMarker.Groups is a public List<PassengerGroup> of structs with Origin, Destination (stop ids) and Count; GetPassengerMarker(car) is null for a car with no marker [load]
+        private static void FillPairs(PassengerMarker m)
+        {
+            PairScratch.Clear();
+            List<PassengerGroup> groups = m.Groups;
+            if (groups == null) return;
+            for (int i = 0; i < groups.Count; i++) PairScratch.Add(new Sections.Pair { Origin = groups[i].Origin, Dest = groups[i].Destination, Count = groups[i].Count });
+        }
+
+        // The free seats in a mixed car's section of class `cls` (1 parlor, 2 the sleeper section, 0 the coach section) at this stop.
+        private static int SectionFreeOf(PassengerStop stop, Car car, PassengerMarker m, int cls)
+        {
+            int total = _capacity(stop, car);
+            int bc = ClassOf(car);
+            int parlor = ParlorSeatsOf(car, total);
+            if (_stepValid && ReferenceEquals(car, _cur))
+            {
+                int k = cls == 1 ? 1 : cls == 2 ? 2 : 0;
+                return (cls == 1 ? parlor : total - parlor) - (_stepBase[k] + _stepAdd[k]);
+            }
+            SectionsSave.Look(car, bc - 2);
+            FillPairs(m);
+            Sections.Staying(car.id, PairScratch, stop.identifier, Sections.UnknownClass(bc - 2), StayScratch);
+            if (DebugLog.On) SectionsSave.LogCut();
+            return cls == 1 ? parlor - StayScratch[1] : (total - parlor) - StayScratch[cls == 2 ? 2 : 0];
+        }
+
+        // The serving car's section counts as its step began plus this step's boardings (its marker is stale until the step ends); other cars and the dry run read the marker.
+        private static void StartStep(PassengerStop stop, Car car)
+        {
+            PassengerMarker? m = car.GetPassengerMarker();
+            _stepValid = false;
+            if (!m.HasValue) return;
+            SectionsSave.Look(car, ClassOf(car) - 2);
+            FillPairs(m.Value);
+            Sections.Staying(car.id, PairScratch, stop.identifier, Sections.UnknownClass(ClassOf(car) - 2), _stepBase);
+            if (DebugLog.On) SectionsSave.LogCut();
+            _stepAdd[0] = 0; _stepAdd[1] = 0; _stepAdd[2] = 0;
+            _stepValid = true;
+        }
+
+        private static int SectionFree(PassengerStop stop, Car car, int cls)
+        {
+            if (ReferenceEquals(_cur, car) && _stepValid) return SectionFreeOf(stop, car, default(PassengerMarker), cls);      // the serving car in its own step: the step's figures, no marker read (the game's read parses the key each call)
+            PassengerMarker? m = car.GetPassengerMarker();
+            if (!m.HasValue) return 0;
+            return SectionFreeOf(stop, car, m.Value, cls);
         }
 
         internal static void AllocatePostfix(PassengerStop __instance, int __result, string destinationOut, string originOut)
         {
             if (__result > 0 && _cur != null && Live) Fares.RideBoarded(_cur, originOut ?? __instance.identifier, destinationOut, __result);     // the heat fare's ride book: every boarding, ours or the game's own
             if (__result > 0 && _cur != null && Live && !Daily.Off) DayBoarded(__instance, __result);     // every boarding, ours or the game's own
+            if (__result > 0 && _cur != null && Live && _curMixed != 0)
+            {   // a mixed car's riders by the class they boarded as (inside a try: nothing of a hook's body throws into the game)
+                try
+                {
+                    if (DebugLog.On) LogSection(__instance, originOut ?? __instance.identifier, destinationOut, __result);     // before the count moves: the section's riders before and after
+                    Sections.Board(_cur.id, originOut ?? __instance.identifier, destinationOut, __result, _curClass); if (_stepValid) _stepAdd[_curClass] += __result;
+                }
+                catch (Exception e) { Failed("booking a mixed car's boarding", e); }
+            }
             if (!_narrowed) return;
             _narrowed = false;
             if (!Live || __result <= 0 || destinationOut == null) return;
@@ -574,6 +737,17 @@ namespace PassengerClasses
                 if (noRoom > 0 || noBerth > 0) { Count(__instance, noRoom, noBerth); if (!Daily.Off) DayLeft(__instance, originOut, destinationOut, noRoom, noBerth); }
             }
             catch (Exception e) { Failed("booking a boarding", e); }
+        }
+
+        // The debug log's line for a boarding into a mixed car's section: which section (the class boarded as), its size at the split in force, and the riders of that class
+        // staying aboard before and after this boarding (-1 when the step's figures are not known: the car had no marker when its step began).
+        private static void LogSection(PassengerStop stop, string origin, string dest, int riders)
+        {
+            int total = _capacity(stop, _cur), parlor = ParlorSeatsOf(_cur, total);
+            int before = _stepValid ? _stepBase[_curClass] + _stepAdd[_curClass] : -1;
+            DebugLog.Event(Main.Id, "section-board", "stop", stop.identifier, "car", _cur.id, "mixed", CarWord(_curMixed + 2), "class", ClassWord(_curClass), "from", origin, "to", dest, "riders", riders,
+                "sectionSeats", _curClass == 1 ? parlor : total - parlor, "usedBefore", before, "usedAfter", before < 0 ? -1 : before + riders, "carSeats", total, "parlorSeats", parlor,
+                "split", _curMixed == 2 ? Logic.SleeperParlorShare : Logic.CoachParlorShare);
         }
 
         // The debug log's line for a boarding the rule shaped: who boarded which car from which crowd, and the counts the rule worked from.
@@ -830,25 +1004,46 @@ namespace PassengerClasses
                 int aboard = mk.HasValue ? mk.Value.TotalPassengers : 0;
                 if (compat)
                 {
-                    row["firstClass"] = cls == 1; row["sleeper"] = cls == 2;
+                    row["firstClass"] = cls == 1 || cls >= 3; row["sleeper"] = cls == 2 || cls == 4;      // a mixed car is first class (its parlor section), and a Sleeper-Parlor is a sleeper too
                 }
                 else
                 {
                     // a built-in lounge reads as a coach while the lounge rule is off
                     row["class"] = Classes.Words[m.Cls == Classes.Lounge && m.ClsFrom == 1 && !Logic.LoungePatience ? Classes.Coach : m.Cls]; row["classSource"] = SourceWords[m.ClsFrom]; row["observation"] = m.Obs;
-                    if (pax) { row["seats"] = Seats(c); row["seatsUsed"] = aboard; HeatRow(row, c.id, cls); }
+                    if (pax) { row["seats"] = Seats(c); row["seatsUsed"] = aboard; HeatRow(row, c.id, cls >= 3 ? 1 : cls); }
                     if (m.BaggageLb >= 0 && Logic.BaggageRiders) row["baggageLb"] = m.BaggageLb;
                     if (Logic.BaggageRiders && (pax || m.Cls != Classes.None)) { Baggage.Read(c, out double used, out double room); row["baggageUsedLb"] = (int)Math.Round(used); row["baggageRoomLb"] = (int)Math.Round(room); row["baggageCompartmentLb"] = (int)Math.Round(Baggage.Compartment(c)); }
                 }
+                if (cls >= 3) MixedRow(row, c, mk, cls, compat);      // with no marker yet (a car just bought): the keys with nobody aboard, so a reader still knows the car
                 if (cls != 0)
                 {
-                    if (cls == 1) row["firstClassSeatsUsed"] = aboard; else row["sleeperBerthsUsed"] = aboard;
+                    if (cls == 1) row["firstClassSeatsUsed"] = aboard; else if (cls == 2) row["sleeperBerthsUsed"] = aboard;
                     NoRoomByCar.TryGetValue(c.id, out int n);
                     row["noRoomSinceArrival"] = n;
                 }
                 list.Add(row);
             }
             return list;
+        }
+
+        // A mixed car's two sections (additive keys, 0.4.0): the parlor section's seats and riders aboard, and the other section's (coach or sleeper). The riders are by the class
+        // they boarded as (Sections.cs); riders aboard from before a world load count as the car's lower class. firstClassSeatsUsed / sleeperBerthsUsed carry the section's own riders.
+        private static void MixedRow(Dictionary<string, object> row, Car c, PassengerMarker? mk, int cls, bool compat)
+        {
+            int total = Seats(c), parlor = ParlorSeatsOf(c, total);
+            SectionsSave.Look(c, cls - 2);
+            if (mk.HasValue) FillPairs(mk.Value); else PairScratch.Clear();
+            Sections.Staying(c.id, PairScratch, null, Sections.UnknownClass(cls - 2), StayScratch);
+            if (DebugLog.On) SectionsSave.LogCut();
+            int other = cls == 4 ? StayScratch[2] : StayScratch[0];
+            if (!compat)
+            {   // the kept First Class feed stays as First Class published it: only its own two keys
+                row["mixed"] = cls == 4 ? "sleeper-parlor" : "coach-parlor";
+                row["parlorSeats"] = parlor; row["parlorSeatsUsed"] = StayScratch[1];
+                row["otherClass"] = cls == 4 ? "sleeper" : "coach"; row["otherSeats"] = total - parlor; row["otherSeatsUsed"] = other;
+            }
+            row["firstClassSeatsUsed"] = StayScratch[1];
+            if (cls == 4) row["sleeperBerthsUsed"] = other;
         }
 
         // The cold-weather fare's effect on this car now (Heat.cs): a signed percent and its words, only when it moves the fare.

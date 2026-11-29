@@ -114,7 +114,7 @@ namespace PassengerClasses
                 int entries = 0;
                 for (int cls = Classes.None; cls < Classes.Words.Length; cls++)
                 {
-                    if (cls == m.Cls) continue;
+                    if (cls == m.Cls && m.Mixed == 0) continue;      // a mixed twin's class word is parlor, but it is not a plain parlor: that entry stays, so a plain parlor can be chosen
                     int pick = cls;
                     Add(__instance, ClassAction(cls), () => Ask(car, pick, -2));
                     entries++;
@@ -129,7 +129,7 @@ namespace PassengerClasses
                     entries++;
                 }
                 // The state is the game's own non-clickable first line: in the list menu the title is added disabled (ContextMenu.ShowList).
-                centerText = StateTitle(centerText, m.Cls, m.Obs, chosen);
+                centerText = StateTitle(centerText, m.Cls, m.Obs, chosen, m.Mixed);
                 if (DebugLog.On) DebugLog.Event(Main.Id, "menu", "model", id, "host", true, "class", Classes.Words[m.Cls], "obs", m.Obs, "entries", entries);
             }
             catch (Exception e) { Failed("adding the class choices to the car menu", e); }
@@ -148,13 +148,13 @@ namespace PassengerClasses
         }
 
         // What the car is now, for the menu's first line.
-        internal static string StateText(int cls, bool obs, bool chosen)
+        internal static string StateText(int cls, bool obs, bool chosen, int mixed = 0)
         {
-            string c = cls == Classes.None ? "No class" : cls == Classes.Parlor ? "Parlor (first class)" : char.ToUpperInvariant(Classes.Words[cls][0]) + Classes.Words[cls].Substring(1);
+            string c = mixed > 0 ? (mixed == 2 ? "Sleeper-Parlor" : "Coach-Parlor") : cls == Classes.None ? "No class" : cls == Classes.Parlor ? "Parlor (first class)" : char.ToUpperInvariant(Classes.Words[cls][0]) + Classes.Words[cls].Substring(1);
             return c + (obs ? ", observation" : "") + (chosen ? ", your choice" : "");
         }
 
-        internal static string StateTitle(string name, int cls, bool obs, bool chosen) => (string.IsNullOrEmpty(name) ? "" : name + ": ") + StateText(cls, obs, chosen);
+        internal static string StateTitle(string name, int cls, bool obs, bool chosen, int mixed = 0) => (string.IsNullOrEmpty(name) ? "" : name + ": ") + StateText(cls, obs, chosen, mixed);
 
         internal static void Add(UI.ContextMenu.ContextMenu menu, string title, Action click)
         {
@@ -310,7 +310,11 @@ namespace PassengerClasses
             if (!File.Exists(source)) { if (DebugLog.On) DebugLog.Event(Main.Id, "first-class-import", "carried", false, "why", "no-settings-file", "keys", 0); return null; }
             string carried = Carry.FromFirstClass(File.ReadAllText(source));
             if (carried == null) { if (DebugLog.On) DebugLog.Event(Main.Id, "first-class-import", "carried", false, "why", "nothing-to-carry", "keys", 0); return null; }
-            File.WriteAllText(settingsPath, carried);
+            // A temp file beside the target, then one move (the target does not exist here: the first test above). A crash mid-write leaves no cut
+            // settings.json that would "exist" and stop the import from ever running again.
+            string tmp = settingsPath + ".tmp";
+            try { File.WriteAllText(tmp, carried); File.Move(tmp, settingsPath); }
+            catch (Exception) { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { } throw; }
             if (DebugLog.On) DebugLog.Event(Main.Id, "first-class-import", "carried", true, "why", "carried", "keys", Newtonsoft.Json.Linq.JObject.Parse(carried).Count);
             return "carried the settings First Class saved over to this mod";
         }

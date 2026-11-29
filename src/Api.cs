@@ -31,11 +31,12 @@ namespace PassengerClasses
                     { "sharePercent", Logic.SharePercent }, { "farePercent", Logic.FarePercent }, { "pricePercent", Logic.PricePercent },
                     { "sleeperSharePercent", Logic.SleeperSharePercent }, { "sleeperFarePercent", Logic.SleeperFarePercent }, { "sleeperPricePercent", Logic.SleeperPricePercent },
                     { "observationPercent", Logic.ObservationPercent }, { "sleeperMiles", Logic.SleeperMiles },
-                    { "convertParlorPercent", Logic.ConvertParlorPercent }, { "convertSleeperPercent", Logic.ConvertSleeperPercent }, { "heatFarePercent", Logic.HeatFarePercent }, { "fareBase", Logic.FareBase }, { "farePerMile", Logic.FarePerMile }, { "fareCap", Logic.FareCap >= Logic.UnlimitedFareCap ? null : (object)Logic.FareCap }, { "steamHeat", Logic.SteamHeat }, { "fareLine", Logic.FareLine }, { "payBreakdown", Logic.PayBreakdown },
+                    { "convertParlorPercent", Logic.ConvertParlorPercent }, { "convertSleeperPercent", Logic.ConvertSleeperPercent }, { "mixedCoachParlorPercent", Logic.CoachParlorShare }, { "mixedSleeperParlorPercent", Logic.SleeperParlorShare }, { "heatFarePercent", Logic.HeatFarePercent }, { "fareBase", Logic.FareBase }, { "farePerMile", Logic.FarePerMile }, { "fareCap", Logic.FareCap >= Logic.UnlimitedFareCap ? null : (object)Logic.FareCap }, { "steamHeat", Logic.SteamHeat }, { "fareLine", Logic.FareLine }, { "payBreakdown", Logic.PayBreakdown },
                     { "readPackFiles", Logic.ReadPackFiles }, { "loungePatience", Logic.LoungePatience }, { "baggageRiders", Logic.BaggageRiders },
                     { "loungeHours", Logic.LoungeHours }, { "bagNearCoachLb", Logic.BagNearCoach }, { "bagNearFirstLb", Logic.BagNearFirst }, { "bagNearSleeperLb", Logic.BagNearSleeper },
                     { "bagFarPercent", Logic.BagFarPercent }, { "bagExcessPercent", Logic.BagExcessPercent }, { "bagFeePer100", Logic.BagFeePer100 }, { "bagRackLb", Logic.BagRackLb },
                     { "bagRackParlorLb", Logic.BagRackParlorLb }, { "bagRackSleeperLb", Logic.BagRackSleeperLb }, { "bagLuggageLb", Logic.BagLuggageLb },
+                    { "refitLaborPercent", Logic.RefitLaborPercent }, { "refitLaborMinimum", Logic.RefitLaborMinimum },
                 };
                 var words = new List<object>();
                 for (int i = Classes.Coach; i < Classes.Words.Length; i++) words.Add(Classes.Words[i]);

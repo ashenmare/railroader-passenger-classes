@@ -29,8 +29,23 @@ let cars = [
     ["rr/pb-pullman-heavyweight-early", "ashenmare/sl-pb-pullman-heavyweight-early", [], 140, 70, " (Sleeper)"]
 ]
 
+// 0.4.0, the mixed twins: one car with two classes. Same shape as the rows above. The seats are the car's total (Logic.CoachParlorSeatPercent 90, Logic.SleeperParlorSeatPercent 70
+// of the stock car's: a third of the car at the parlor twin's 70 and two thirds at the coach's 100; a berth and a parlor seat are both 70 of the same body on the Palace Car); how many of them are
+// the parlor section is the dll's setting (the host's). The price percent is the blend of the two classes' prices by that share at the default settings (Logic.MixedPricePercent: 107 and 130).
+// Ids: ashenmare/cp- (Coach-Parlor) and ashenmare/sp- (Sleeper-Parlor). The list is Logic.MixedCars (tests/ checks it).
+let mixed = [
+    ["rr/pb-pullman-lw-wood-19xx", "ashenmare/cp-pb-pullman-lw-wood-19xx", [], 107, 90, " (Coach-Parlor)"],
+    ["rr/pb-osgbrad-lightweight-steel-1915", "ashenmare/cp-pb-osgbrad-lightweight-steel-1915", ["2tone", "3tone", "prr", "nyc", "bo", "rio", "sou", "gn"], 107, 90, " (Coach-Parlor)"],
+    ["rr/pb-pullman-heavyweight-early", "ashenmare/cp-pb-pullman-heavyweight-early", [], 107, 90, " (Coach-Parlor)"],
+    ["rr/pbo-pullman-heavyweight-early", "ashenmare/cp-pbo-pullman-heavyweight-early", [], 107, 90, " (Coach-Parlor)"],
+    ["rr/pb-pullman-heavyweight-early", "ashenmare/sp-pb-pullman-heavyweight-early", [], 130, 70, " (Sleeper-Parlor)"]
+]
+
 func modifyDefinitions(context) {
-    for c in cars {
+    var all = []
+    for c in cars { all.add(c) }
+    for c in mixed { all.add(c) }
+    for c in all {
         let baseId = c[0]
         let cloneId = c[1]
         var ok = true
