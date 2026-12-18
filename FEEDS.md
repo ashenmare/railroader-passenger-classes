@@ -1,4 +1,4 @@
-Passenger Classes 0.4.3 feeds (passenger-classes api 1, first-class api 1)
+Passenger Classes 0.5.5 feeds (passenger-classes api 1, first-class api 1)
 
 Two read-only feeds, for other mods and Railroad Books. Plain data (dictionaries, lists and numbers), main thread, changes nothing, a new
 answer every call (except `today` and `yesterday`: read-only objects that are handed out again until a figure changes; do not change them). Read them through Mod Feeds (ModFeeds.Read("passenger-classes")) or by reflection on PassengerClasses.Api.Read() and
@@ -12,11 +12,12 @@ Passenger Classes reads one feed itself: Realistic Steam and Fuel Use's "realist
 written for that mod (such as the Industry Inspector's Passengers tab) keep working after First Class is removed. Its values are the same
 data as the new feed's; it declares First Class's four car columns again (First class, First class seats used, Sleeper, Sleeper berths used; same ids), and no station columns: the station values are the new feed's columns alone.
 
-The passenger-classes feed declares twelve Mod Feeds columns, so a reader that shows things from other mods shows them with no code for this one:
+The passenger-classes feed declares thirteen Mod Feeds columns, so a reader that shows things from other mods shows them with no code for this one:
 - car "Passenger class" (text), cars[].class, by car id
 - car "Observation car" (bool), cars[].observation, by car id
 - car "Seats" (number), cars[].seats, by car id (passenger cars only)
 - car "Seats used" (number), cars[].seatsUsed, by car id (passenger cars only)
+- car "Pack extra hours" (number, hours), cars[].packExtraHours, by car id (passenger cars only)
 - station "First-class riders waiting" (number), stations[].firstClassWaiting, by industry id
 - station "First class, no room" (number), stations[].firstClassNoRoom, by industry id
 - station "Sleeper riders waiting" (number), stations[].sleeperWaiting, by industry id
@@ -37,6 +38,7 @@ The passenger-classes feed declares twelve Mod Feeds columns, so a reader that s
 | `stations` | list | every station, below |
 | `today` | object | the game day so far, from the host's own boarding and fares (the day book, below) |
 | `yesterday` | object | the game day before, the same shape |
+| `packBonus` | object | what this mod does with the PassengerBonus car part kind that some car packs carry, below; added in 0.5.0 |
 | `error` | string | only when the feed failed: then it is all there is besides `api` and `feed` |
 
 ## passenger-classes: settings
@@ -63,9 +65,10 @@ The passenger-classes feed declares twelve Mod Feeds columns, so a reader that s
 | `farePerMile` | number | the coach fare's rise for each mile past 2, dollars (7/48, about 0.1458, as the game's); added in 0.3.0 |
 | `fareCap` | int or null | the most a coach fare is, dollars (8 as the game's); null for Unlimited; added in 0.3.0 |
 | `readPackFiles` | bool | whether a pack's PassengerClasses.json is read |
+| `usePackBonuses` | bool | the "Use pack author bonuses" setting: the fare and waiting-time bonuses car packs put on their coaches apply (on by default); added in 0.5.0 |
 | `loungePatience` | bool | the lounge rule (transfer riders off a train with a lounge car wait longer); off by default |
 | `loungeHours` | int | the extra hours of patience |
-| `baggageRiders` | bool | the baggage rule; off by default |
+| `baggageRiders` | bool | the baggage rule as it runs: off by default, and off while Legos Better Passenger is loaded |
 | `bagNearCoachLb` | int | pounds of bags a coach rider brings on a $3 to $5 fare |
 | `bagNearFirstLb` | int | the same for a first-class rider |
 | `bagNearSleeperLb` | int | the same for a sleeper rider |
@@ -79,6 +82,17 @@ The passenger-classes feed declares twelve Mod Feeds columns, so a reader that s
 | `refitLaborPercent` | int | a refit's labor as a percent of the first-class or sleeper car's price (10 default); added in 0.4.3 |
 | `refitLaborMinimum` | int | the least a refit's labor costs, in dollars (250 default); added in 0.4.3 |
 
+## passenger-classes: packBonus
+
+Added in 0.5.0. Some car packs put parts of kind PassengerBonus on their coaches. The game does not know that kind and refuses a whole pack that has it, so this mod teaches the game the kind unless Legos Better Passenger (which teaches it too) is loaded. This object says what happened.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `state` | string | `serving` (this mod reads the parts), `legos` (Legos Better Passenger is loaded and has them), `other` (another mod already reads the kind), `unavailable` (the game version has no member this needs, so a pack that carries the kind does not load), `failed` (reading failed three times and is off until the game restarts), `off` (not started) |
+| `partsRead` | int | how many PassengerBonus parts the game has read since the mod loaded (only counted while `state` is `serving`) |
+| `builder` | bool | whether the game's part builder for the kind is in (without it the game logs an error each time such a car's model is made; the cars are whole) |
+| `hoursHook` | bool | whether the hook on the game's riders-expiry tick is on, the one that gives riders aboard a pack's extra waiting hours (false when the setting is off, this mod does not serve the kind, the game version lacks the method, or three failures switched it off until the next world load); added in 0.5.0 |
+
 ## passenger-classes: cars
 
 | Key | Type | Meaning |
@@ -90,6 +104,7 @@ The passenger-classes feed declares twelve Mod Feeds columns, so a reader that s
 | `observation` | bool | whether the model is an observation car (the whole-train bonus) |
 | `seats` | int | the car's seats (passenger cars only) |
 | `seatsUsed` | int | riders aboard (passenger cars only) |
+| `packExtraHours` | number | the extra waiting hours a car pack gives this car's riders aboard now, 0 when none apply, the setting is off, this mod does not serve the kind or the hook is not on. A part that asks about the trip's miles is left out (it is decided for each rider group). Passenger cars only; added in 0.5.0 |
 | `baggageLb` | int | pounds the car's baggage compartment holds, when the built-in table or a pack's file gives a figure (the stock baggage car: 40,000) |
 | `baggageUsedLb` | int | with baggage on, pounds of bags aboard (normal and excess, from the riders aboard at the last service; passenger and baggage cars only) |
 | `baggageRoomLb` | int | with baggage on, what the car's racks (seats x its class's rack figure), its luggage area and its baggage compartment hold; `baggageCompartmentLb` is the compartment alone |

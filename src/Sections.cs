@@ -3,11 +3,11 @@ using System.Collections.Generic;
 
 namespace PassengerClasses
 {
-    // Who sits in which section of a mixed car (0.4.0, Coach-Parlor and Sleeper-Parlor). The game keeps a car's riders by origin and destination only, with no class, so
+    // Who sits in which section of a mixed car (Coach-Parlor and Sleeper-Parlor). The game keeps a car's riders by origin and destination only, with no class, so
     // for the one car that holds two classes this mod keeps a small book of its own: every boarding is written down with the class it was boarded as (the mixed car boards one
     // class at a time, Boarding.cs), and the book is read where a rider's class matters: the seats each section still has, and the fare a rider pays when they get off.
     // It is the same shape as Ride.cs and reconciled the same way, against the car's own passenger marker per (origin, destination) pair: riders who left by a transfer were
-    // never paid for, so when the book holds more of a pair than the marker the oldest runs are dropped. The book is saved with the car (0.4.0: a note in the car's own
+    // never paid for, so when the book holds more of a pair than the marker the oldest runs are dropped. The book is saved with the car (a note in the car's own
     // key-value object, SectionsSave.cs; Encode and Load here are its text) and read back at the car's first look after a world load, then cut to the marker, which is the truth for
     // the counts. A rider the book does not cover (no note, an unreadable one, or more riders aboard than the book holds) is "unknown", worked as the car's UnknownClass, which is
     // never the dearer class (a Coach-Parlor's coach, a Sleeper-Parlor's parlor), so a load never overcharges. Game-free (tests/LogicCheck.cs runs it).

@@ -10,7 +10,7 @@ using Railroader.Modding;
 namespace PassengerClasses
 {
     // settings.json (Preferences > Mods). All are read live: the boarding, the fare, the price and the brakes ask for them each time.
-    // loungePatience and baggageRiders (and the numbers beside them) are off by default.
+    // loungePatience and baggageRiders (and the numbers beside them) are off by default. usePackBonuses is on.
     internal sealed class Settings
     {
         public int sharePercent = Logic.DefaultSharePercent;
@@ -23,6 +23,7 @@ namespace PassengerClasses
         public int sleeperMiles = Logic.DefaultSleeperMiles;
         public bool readPackFiles = true;
         public bool loungePatience = false;
+        public bool usePackBonuses = true;
         public bool baggageRiders = false;
         public bool classMenu = false;
         public int refitLaborPercent = Logic.DefaultRefitLaborPercent;
@@ -85,7 +86,9 @@ namespace PassengerClasses
 
         public void OnModLoad(IModContext context)
         {
-            // Assemblies never unload and statics survive a mod-set change: reset everything here.
+            // Assemblies never unload and statics survive a mod-set change: reset everything here. The hooks of an earlier load stay on; they are switched off until this load is through.
+            try { SetLive(false); } catch (Exception) { }
+            try { RefitLive(false); } catch (Exception) { }
             Log = context.Log;
             string settingsPath = Path.Combine(context.ModDirectory, "settings.json");
             ChoicesPath = Path.Combine(context.ModDirectory, Choices.FileName);
@@ -94,6 +97,8 @@ namespace PassengerClasses
             Api.CarSource = null; Api.CompatCarSource = null; Api.StationSource = null; Api.NowSource = null; Api.HostSource = null;
             Classes.Reset(); Classes.PackEntryFor = null; PackFile.Reset();
             try { DebugInit(); } catch (Exception) { }
+            // First of everything, and before the First Class stand-down below: whether a pack's cars exist at all does not depend on how they are paid. Never throws.
+            try { PackStart(context); } catch (Exception) { }
             bool firstClassOn = false;
             try { firstClassOn = context.CheckDependency(FirstClassId); } catch (Exception) { }
             if (firstClassOn)
@@ -107,10 +112,10 @@ namespace PassengerClasses
             Apply(loaded);
             try { StartDebug(settingsPath, loaded); } catch (Exception) { }
             if (DebugLog.On) LogSettings("settings-load");
+            try { PackLogState("load"); } catch (Exception) { }
             string bad = Choices.Load(ChoicesPath);
             if (bad != null) Log.Warning("Passenger Classes: " + bad + "; the class choices start empty and the file is kept as it is until you make one");
-            _harmony = new Harmony(HarmonyId);
-            try { _harmony.UnpatchAll(HarmonyId); } catch (Exception) { }
+            _harmony = new Harmony(HarmonyId);   // nothing is ever unpatched: the hooks go on once per game process (PatchOnce), a load and an unload only switch them
             string missing;
             try { missing = ResolveGame(); }
             catch (Exception e)
@@ -126,14 +131,14 @@ namespace PassengerClasses
                 return;
             }
             DayBookResolve();
+            HoursResolve();
             StationResolve();
             CarLineResolve();
             RefitResolve();
-            try { PatchGame(_harmony); }
+            try { PatchGame(_harmony); BoardPathStart(_harmony, false); }
             catch (Exception e)
             {
-                try { _harmony.UnpatchAll(HarmonyId); } catch (Exception) { }
-                Log.Warning("Passenger Classes couldn't start on this game version (a hook wouldn't go on); nothing is patched and first-class cars load like coaches: " + PathClean.CleanText(e.ToString(), 4000));
+                Log.Warning("Passenger Classes couldn't start on this game version (a hook wouldn't go on); its hooks stay off and first-class cars load like coaches: " + PathClean.CleanText(e.ToString(), 4000));
                 if (DebugLog.On) DebugLog.Event(Id, "stand-down", "reason", "patch-threw", "type", e.GetType().Name);
                 return;
             }
@@ -154,21 +159,22 @@ namespace PassengerClasses
             if (DebugLog.On) DebugLog.Event(Id, "load", "twins", Logic.Cars.Length, "choices", Classes.Player.Count, "choicesUnreadable", bad != null);
         }
 
-        // The off state first, so the hooks are inert from here; then the feed and the patches off.
+        // The off state first, so the hooks are inert from here; then the feed, the settings tab and the rest of the work off. No hook is taken off: they stay on the
+        // game's methods, inert, until the game restarts.
         public void OnModUnload()
         {
             try { SetLive(false); } catch (Exception) { }
             try { RefitLive(false); } catch (Exception) { }
+            try { PackStop(); } catch (Exception) { }
             try { DebugLog.Forget(Id); } catch (Exception) { }
             StopSettings();
             Api.CarSource = null; Api.CompatCarSource = null; Api.StationSource = null; Api.NowSource = null; Api.HostSource = null;
             Classes.PackEntryFor = null;
             try { ModFeeds.Withdraw(Api.Feed); } catch (Exception) { }
             try { ModFeeds.Withdraw(FirstClassFeed.Api.Feed); } catch (Exception) { }
-            try { _harmony?.UnpatchAll(HarmonyId); }
-            catch (Exception e) { Log?.Warning("Passenger Classes: couldn't take its hooks off: " + PathClean.CleanText(e.Message)); }
-            _harmony = null;
+            _harmony = null;   // no hook is taken off
             _ready = false;
+            Log?.Info("Passenger Classes unloaded; its hooks stay until the game restarts");
         }
 
         private static void StopSettings()
@@ -180,7 +186,7 @@ namespace PassengerClasses
         {
             Settings v = s ?? new Settings();
             Logic.Apply(v.sharePercent, v.farePercent, v.pricePercent, v.sleeperSharePercent, v.sleeperFarePercent, v.sleeperPricePercent,
-                        v.observationPercent, v.sleeperMiles, v.readPackFiles, v.loungePatience, v.baggageRiders);
+                        v.observationPercent, v.sleeperMiles, v.readPackFiles, v.loungePatience, v.baggageRiders, v.usePackBonuses);
             Logic.ApplyBaggage(v.bagNearCoachLb, v.bagNearFirstLb, v.bagNearSleeperLb, v.bagFarPercent, v.bagExcessPercent, v.bagFeePer100, v.bagRackLb, v.bagRackParlorLb, v.bagRackSleeperLb, v.bagLuggageLb, v.loungeHours);
             Logic.ApplyConversion(v.convertParlorPercent, v.convertSleeperPercent);
             Logic.ApplyMixed(v.mixedCoachParlorPercent, v.mixedSleeperParlorPercent);
@@ -261,18 +267,52 @@ namespace PassengerClasses
 
         // The switch changed (any mod): what the log remembers between lines starts again, so the next lines say where things stand.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void DebugChanged() { Boarding.DebugReset(); Brakes.DebugReset(); Pricing.DebugReset(); }
+        private static void DebugChanged() { Boarding.DebugReset(); Brakes.DebugReset(); Pricing.DebugReset(); PackRead.DebugReset(); }
 
         // Every setting the decisions run on, so the arithmetic in the log can be checked against the numbers it ran on.
         internal static void LogSettings(string name) =>
             DebugLog.Event(Id, name, "share", Logic.SharePercent, "fare", Logic.FarePercent, "price", Logic.PricePercent,
                 "slShare", Logic.SleeperSharePercent, "slFare", Logic.SleeperFarePercent, "slPrice", Logic.SleeperPricePercent, "slMiles", Logic.SleeperMiles,
                 "obs", Logic.ObservationPercent, "steamHeat", Logic.SteamHeat, "heatFarePercent", Logic.HeatFarePercent, "fareBase", Logic.FareBase, "farePerMile", Logic.FarePerMile, "fareCap", Logic.FareCap, "fareLine", Logic.FareLine, "payBreakdown", Logic.PayBreakdown, "convParlor", Logic.ConvertParlorPercent, "convSleeper", Logic.ConvertSleeperPercent,
-                "packFiles", Logic.ReadPackFiles, "classMenu", Logic.ClassMenu, "refitPercent", Logic.RefitLaborPercent, "refitMinimum", Logic.RefitLaborMinimum, "lounge", Logic.LoungePatience, "loungeHours", Logic.LoungeHours, "bags", Logic.BaggageRiders,
+                "packFiles", Logic.ReadPackFiles, "classMenu", Logic.ClassMenu, "refitPercent", Logic.RefitLaborPercent, "refitMinimum", Logic.RefitLaborMinimum, "lounge", Logic.LoungePatience, "loungeHours", Logic.LoungeHours, "usePackBonuses", Logic.UsePackBonuses, "bags", Logic.BaggageRiders,
                 "bagCoach", Logic.BagNearCoach, "bagFirst", Logic.BagNearFirst, "bagSleeper", Logic.BagNearSleeper, "bagFar", Logic.BagFarPercent,
                 "bagExcess", Logic.BagExcessPercent, "bagFee", Logic.BagFeePer100, "bagRack", Logic.BagRackLb, "bagRackFirst", Logic.BagRackParlorLb, "bagRackSleeper", Logic.BagRackSleeperLb, "bagLuggage", Logic.BagLuggageLb, "mixedCP", Logic.CoachParlorShare, "mixedSP", Logic.SleeperParlorShare);
 
-        public void OnWorldLoad() { NewWorld(); try { DebugWorld(); } catch (Exception) { } }
+        public void OnWorldLoad() { NewWorld(); try { DebugWorld(); } catch (Exception) { } try { PackWorld(_ready); } catch (Exception) { } try { if (_ready) BoardPathStart(_harmony, true); } catch (Exception) { } }
+
+        // Which passenger step the boarding rules ride on (Boarding.SetupLegos): the game's, or Legos Better Passenger's copy when that mod is loaded. At mod load its dll may not be in
+        // yet (mods load one after another), so a pending path is tried again at the world load, when every mod is in; that try is the last. One info line names the path.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void BoardPathStart(Harmony harmony, bool worldLoad)
+        {
+            if (harmony == null) return;
+            if (worldLoad && Boarding.BoardPath != Boarding.PathPending) return;
+            string path = Boarding.SetupLegos(harmony, PackBonus.State == PackBonus.Legos, worldLoad);
+            if (path == Boarding.PathGame) InfoOnce("board-path", "Passenger Classes: the boarding rules run on the game's passenger step");
+            else if (path == Boarding.PathLegos) InfoOnce("board-path", "Passenger Classes: the boarding rules run inside Legos Better Passenger's passenger step");
+            if (PackBonus.State == PackBonus.Legos && Logic.BaggageSetting) InfoOnce("bags-legos", "Passenger Classes: baggage riders are off while Legos Better Passenger is loaded; it does the baggage");
+        }
+
+        // The kind PassengerBonus (PackBonus.cs): started at mod load, stopped at unload; game-typed, so reached through these trampolines inside a try.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PackStart(IModContext context) { PackBonus.Start(id => context.CheckDependency(id)); PackRead.Reset(); PackHours.Reset(); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PackStop() { PackBonus.Stop(); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PackLogState(string when) { PackBonus.LogState(when); }
+
+        // A world loaded: the decision in the debug log, and when this mod is serving the kind and a pack's parts were read, one line in the game's log (quiet, once a world).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PackWorld(bool ready)
+        {
+            PackBonus.LogState("world");
+            if (PackBonus.State != PackBonus.Serving || PackBonus.PartsRead <= 0) return;
+            string on = ready && Logic.UsePackBonuses ? "on" : "off";
+            Logged.Remove("pack-bonus-world");
+            InfoOnce("pack-bonus-world", "Passenger Classes: read " + PackBonus.PartsRead + " PassengerBonus car parts from the packs, and Use pack author bonuses is " + on);
+        }
 
         public void OnWorldUnload() { NewWorld(); }
 
@@ -319,6 +359,37 @@ namespace PassengerClasses
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static string ResolveDay() => Boarding.ResolveDaily();
 
+        // The pack authors' extra waiting hours for riders aboard (PackHours.cs) are optional too: a game version without PassengerExpiration.Tick as it is here, or a hook that won't
+        // go on, turns those hours off (the feed says hoursHook false) and nothing else.
+        private static void HoursResolve()
+        {
+            string why = null;
+            try { why = HoursResolveGame(); }
+            catch (Exception e) { why = "its members (" + e.GetType().Name + ")"; }
+            try { HoursSetUnavailable(why != null); } catch (Exception) { }
+            if (why == null) return;
+            Log.Warning("Passenger Classes: the pack authors' extra waiting hours are off on this game version (not found: " + why + "); fares and everything else go on");
+            if (DebugLog.On) DebugLog.Event(Id, "pack-hours-down", "reason", "member-missing", "missing", why);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string HoursResolveGame() => PackHours.Resolve();
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void HoursSetUnavailable(bool off) { PackHours.SetUnavailable(off); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void PatchHours(Harmony harmony)
+        {
+            if (PackHours.Unavailable) return;
+            if (!PatchOnce.Begin("hours", out string why, HarmonyId))
+            {
+                if (why != null) PackHours.SetUnavailable(true);   // a half set from an earlier load: the hours stay off until a restart
+                return;                                            // else already on from an earlier load (PackHours keeps _patched across loads)
+            }
+            if (PackHours.Patch(harmony)) PatchOnce.Done("hours", HarmonyId); else PatchOnce.Failed("hours", HarmonyId);
+        }
+
         // The station window's First and Sleeper columns are optional too: a game version that lacks a member the window needs, or whose table
         // method isn't the one this was made for, or a hook that won't go on, turns the columns off (the game's own table) and nothing else.
         private static void StationResolve()
@@ -358,10 +429,15 @@ namespace PassengerClasses
         private static void PatchCarLine(Harmony harmony)
         {
             if (CarLine.Off) return;
-            try { CarLine.Patch(harmony); }
+            if (!PatchOnce.Begin("carline", out string why, HarmonyId))
+            {
+                if (why != null) CarLine.Off = true;   // a half set from an earlier load: the Fare line stays off until a restart
+                return;
+            }
+            try { CarLine.Patch(harmony); PatchOnce.Done("carline", HarmonyId); }
             catch (Exception e)
             {
-                try { harmony.Unpatch(HarmonyLib.AccessTools.Method(typeof(UI.CarInspector.CarInspector), "PopulatePassengerCarPanel", new[] { typeof(UI.Builder.UIPanelBuilder) }), HarmonyPatchType.All, HarmonyId); } catch (Exception) { }
+                PatchOnce.Failed("carline", HarmonyId);   // nothing is taken off: the hook left behind, if any, is inert behind Off
                 CarLine.Off = true;
                 WarnOnce("carline-patch", "Passenger Classes: the Fare line is off (the car window hook wouldn't go on: " + PathClean.CleanText(e.Message) + "); everything else goes on");
                 if (DebugLog.On) DebugLog.Event(Id, "carline-down", "reason", "patch-threw", "type", e.GetType().Name);
@@ -406,10 +482,15 @@ namespace PassengerClasses
         private static void PatchStation(Harmony harmony)
         {
             if (StationCols.Off) return;
-            try { StationCols.Patch(harmony); }
+            if (!PatchOnce.Begin("station", out string why, HarmonyId))
+            {
+                if (why != null) StationCols.Off = true;   // a half set from an earlier load: the columns stay off until a restart
+                return;
+            }
+            try { StationCols.Patch(harmony); PatchOnce.Done("station", HarmonyId); }
             catch (Exception e)
             {
-                try { harmony.Unpatch(HarmonyLib.AccessTools.Method(typeof(UI.StationWindow.StationWindow), "BuildPassengerTab"), HarmonyPatchType.All, HarmonyId); } catch (Exception) { }
+                PatchOnce.Failed("station", HarmonyId);   // nothing is taken off: the hook left behind, if any, is inert behind Off
                 StationCols.Off = true;
                 WarnOnce("station-patch", "Passenger Classes: the First and Sleeper columns are off (the station window hook wouldn't go on: " + PathClean.CleanText(e.Message) + "); everything else goes on");
                 if (DebugLog.On) DebugLog.Event(Id, "station-down", "reason", "patch-threw", "type", e.GetType().Name);
@@ -419,20 +500,38 @@ namespace PassengerClasses
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void PatchDay(Harmony harmony)
         {
-            if (!Daily.Unavailable && !Boarding.PatchDaily(harmony)) Daily.SetUnavailable(true);
+            if (Daily.Unavailable) return;
+            if (!PatchOnce.Begin("daily", out string why, HarmonyId))
+            {
+                if (why != null) Daily.SetUnavailable(true);   // a half set from an earlier load: the day book stays off until a restart
+                return;
+            }
+            if (Boarding.PatchDaily(harmony)) PatchOnce.Done("daily", HarmonyId); else { PatchOnce.Failed("daily", HarmonyId); Daily.SetUnavailable(true); }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void PatchGame(Harmony harmony)
         {
-            Boarding.Patch(harmony);
-            Fares.Patch(harmony);
-            Pricing.Patch(harmony);
-            Brakes.Patch(harmony);
-            Observation.Patch(harmony);
-            Lounge.Patch(harmony);
-            Menu.Patch(harmony);
+            // The main hooks go on whole, once per game process; a later load finds them on and carries on. A half set from a throw stays off for good
+            // (Live is never turned on over it) and the load says so.
+            if (PatchOnce.Begin("game", out string why, HarmonyId))
+            {
+                try
+                {
+                    Boarding.Patch(harmony);
+                    Fares.Patch(harmony);
+                    Pricing.Patch(harmony);
+                    Brakes.Patch(harmony);
+                    Observation.Patch(harmony);
+                    Lounge.Patch(harmony);
+                    Menu.Patch(harmony);
+                    PatchOnce.Done("game", HarmonyId);
+                }
+                catch (Exception) { PatchOnce.Failed("game", HarmonyId); throw; }
+            }
+            else if (why != null) throw new InvalidOperationException(why);
             PatchDay(harmony);
+            PatchHours(harmony);
             PatchStation(harmony);
             PatchCarLine(harmony);
         }
@@ -446,6 +545,7 @@ namespace PassengerClasses
             Brakes.Live = on;
             Observation.Live = on;
             Lounge.Live = on;
+            PackHours.Live = on;
             Menu.Live = on;
             StationCols.Live = on;
             CarLine.Live = on;
@@ -460,10 +560,11 @@ namespace PassengerClasses
             Brakes.ResetWorld();
             Observation.ResetWorld();
             Lounge.ResetWorld();
+            PackHours.ResetWorld();
             Menu.ResetWorld();
             StationCols.ResetWorld();
             CarLine.ResetWorld();
-            Classes.Reset(); PackFile.Reset(); PackSource.ResetLog();
+            Classes.Reset(); PackFile.Reset(); PackSource.ResetLog(); PackRead.ResetWorld();
         }
 
         // A model's class changed, or a setting that decides classes: every car runs its brake setup again.
@@ -504,11 +605,12 @@ namespace PassengerClasses
             string version = v == null ? "" : v.Major + "." + v.Minor + "." + v.Build;
             var fields = new Dictionary<string, string>
             {
-                { "settings", "the settings in force: sharePercent, farePercent, pricePercent (first class), sleeperSharePercent, sleeperFarePercent, sleeperPricePercent, observationPercent (the whole-train bonus as a percent), sleeperMiles (the shortest trip with sleeper riders), convertParlorPercent and convertSleeperPercent (the share of its seats a coach keeps when the player makes it a parlor or a sleeper), mixedCoachParlorPercent and mixedSleeperParlorPercent (the share of a Coach-Parlor's or a Sleeper-Parlor's seats that is its parlor section), steamHeat (the whole heat feature, on or off), fareBase, farePerMile and fareCap (the coach fare: dollars up to 2 miles, dollars a mile past that, and the most; fareCap is null for Unlimited), fareLine and payBreakdown (the car window's Fare line and the stop payment's breakdown line, on or off), heatFarePercent (the cold-weather fare effect, a percent of its set size, 0 off), readPackFiles, loungePatience and loungeHours (the lounge rule), baggageRiders and the bag settings (bagNearCoachLb, bagNearFirstLb, bagNearSleeperLb, bagFarPercent, bagExcessPercent, bagFeePer100, bagRackLb, bagRackParlorLb, bagRackSleeperLb, bagLuggageLb), refitLaborPercent and refitLaborMinimum (a refit's labor: a percent of the first-class or sleeper car's price, and the least it costs in dollars)" },
+                { "settings", "the settings in force: sharePercent, farePercent, pricePercent (first class), sleeperSharePercent, sleeperFarePercent, sleeperPricePercent, observationPercent (the whole-train bonus as a percent), sleeperMiles (the shortest trip with sleeper riders), convertParlorPercent and convertSleeperPercent (the share of its seats a coach keeps when the player makes it a parlor or a sleeper), mixedCoachParlorPercent and mixedSleeperParlorPercent (the share of a Coach-Parlor's or a Sleeper-Parlor's seats that is its parlor section), steamHeat (the whole heat feature, on or off), fareBase, farePerMile and fareCap (the coach fare: dollars up to 2 miles, dollars a mile past that, and the most; fareCap is null for Unlimited), fareLine and payBreakdown (the car window's Fare line and the stop payment's breakdown line, on or off), heatFarePercent (the cold-weather fare effect, a percent of its set size, 0 off), readPackFiles, usePackBonuses (the pack author bonuses, on or off), loungePatience and loungeHours (the lounge rule), baggageRiders and the bag settings (bagNearCoachLb, bagNearFirstLb, bagNearSleeperLb, bagFarPercent, bagExcessPercent, bagFeePer100, bagRackLb, bagRackParlorLb, bagRackSleeperLb, bagLuggageLb), refitLaborPercent and refitLaborMinimum (a refit's labor: a percent of the first-class or sleeper car's price, and the least it costs in dollars)" },
                 { "classes", "the class words a car can have" },
-                { "cars", "each passenger car, and each car with a class (baggage cars): id (car id), definition (definition id), class, classSource (default, built-in, pack file or player), observation, and for a passenger car seats and seatsUsed; baggageLb when a pack gave the car a baggage figure; for a first-class or sleeper car firstClassSeatsUsed or sleeperBerthsUsed and noRoomSinceArrival (riders of its class who found no seat or berth since it last pulled into a station); heatEffectPercent and heatEffect (words) when the cold-weather fare moves this passenger car's fare now; heatEffect alone, \"Heated\", in the cold months when Realistic Steam and Fuel Use's heat is not in play; for a mixed twin (a Coach-Parlor or Sleeper-Parlor) class is parlor and mixed says which, with parlorSeats, parlorSeatsUsed, otherClass (coach or sleeper), otherSeats and otherSeatsUsed, and firstClassSeatsUsed (and sleeperBerthsUsed on a Sleeper-Parlor) count that section's riders" },
+                { "cars", "each passenger car, and each car with a class (baggage cars): id (car id), definition (definition id), class, classSource (default, built-in, pack file or player), observation, and for a passenger car seats and seatsUsed; baggageLb when a pack gave the car a baggage figure; for a first-class or sleeper car firstClassSeatsUsed or sleeperBerthsUsed and noRoomSinceArrival (riders of its class who found no seat or berth since it last pulled into a station); heatEffectPercent and heatEffect (words) when the cold-weather fare moves this passenger car's fare now; heatEffect alone, \"Heated\", in the cold months when Realistic Steam and Fuel Use's heat is not in play; packExtraHours (the extra waiting hours a car pack gives this car's riders now, 0 when none apply, the setting is off or this mod does not serve the kind; a part that asks for the trip's miles is left out); for a mixed twin (a Coach-Parlor or Sleeper-Parlor) class is parlor and mixed says which, with parlorSeats, parlorSeatsUsed, otherClass (coach or sleeper), otherSeats and otherSeatsUsed, and firstClassSeatsUsed (and sleeperBerthsUsed on a Sleeper-Parlor) count that section's riders" },
                 { "today", "the game day so far, from the host's own boarding and fares: day, known, partial, total (the whole railroad), stations and trains, each with boarded riders by class, gameFare and extra and heatFare by class, bagFees, paid (not on a train), left-behind counts (noRoom, noBerth, heldForBags, gaveUp) and the fare band of each (bands); stationsFull and trainsFull when a day passed the row limits. Counting starts at a world load; nothing is saved" },
                 { "yesterday", "the game day before, the same shape; known is false until a midnight has passed since the load, and on a client" },
+                { "packBonus", "what this mod does with the PassengerBonus car part kind that some packs carry: state (serving, legos, other, unavailable, failed or off), partsRead (how many parts the game read since the mod loaded) builder (the game's part builder is in) and hoursHook (the hook that gives riders aboard a pack's extra waiting hours is on)" },
                 { "stations", "each station: id, industryId, name, waiting (people waiting, all destinations), firstClassWaiting and sleeperWaiting (how many of them want that class; the host's count), firstClassNoRoom and sleeperNoBerth (riders who wanted that class and rode a lower one, since the last train pulled in), and with baggage on heldByBaggage (riders left waiting because their bags did not fit)" },
             };
             var columns = new List<ModFeeds.Column>
@@ -517,6 +619,7 @@ namespace PassengerClasses
                 new ModFeeds.Column("observation", "car", "Observation car", "bool", "cars[].observation", key: "id"),
                 new ModFeeds.Column("seats", "car", "Seats", "number", "cars[].seats", key: "id"),
                 new ModFeeds.Column("seatsUsed", "car", "Seats used", "number", "cars[].seatsUsed", key: "id"),
+                new ModFeeds.Column("packExtraHours", "car", "Pack extra hours", "number", "cars[].packExtraHours", key: "id", unit: "hours"),
                 new ModFeeds.Column("firstClassWaiting", "station", "First-class riders waiting", "number", "stations[].firstClassWaiting", key: "industryId"),
                 new ModFeeds.Column("firstClassNoRoom", "station", "First class, no room", "number", "stations[].firstClassNoRoom", key: "industryId"),
                 new ModFeeds.Column("sleeperWaiting", "station", "Sleeper riders waiting", "number", "stations[].sleeperWaiting", key: "industryId"),
@@ -588,6 +691,7 @@ namespace PassengerClasses
                 SettingField.Int("refitLaborMinimum", "Refit labor, at least ($)", Logic.DefaultRefitLaborMinimum, Logic.MinRefitLaborMinimum, Logic.MaxRefitLaborMinimum, 50, true, "The least a refit's labor costs."),
                 SettingField.Bool("loungePatience", "Lounge cars: riders who change trains wait longer", false, true, "Off by default."),
                 SettingField.Int("loungeHours", "Lounge car: extra hours of patience", Logic.DefaultLoungeHours, Logic.MinLoungeHours, Logic.MaxLoungeHours, 1, true, "Added to the game's 4 hours."),
+                SettingField.Bool("usePackBonuses", "Use pack author bonuses", true, true, "Applies the fare bonuses and extra waiting time that car packs give their coaches."),
                 SettingField.Bool("baggageRiders", "Riders bring baggage", false, true, "Off by default."),
                 SettingField.Int("bagNearCoachLb", "Baggage, $3 to $5 fare: coach rider (lb)", Logic.DefaultBagNearCoach, Logic.MinBagLb, Logic.MaxBagLb, 5, true, "Pounds of bags a coach rider brings."),
                 SettingField.Int("bagNearFirstLb", "Baggage, $3 to $5 fare: first-class rider (lb)", Logic.DefaultBagNearFirst, Logic.MinBagLb, Logic.MaxBagLb, 5, true, "Pounds of bags a first-class rider brings."),

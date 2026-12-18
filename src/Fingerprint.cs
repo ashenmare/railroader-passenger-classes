@@ -8,7 +8,7 @@ using System.Text;
 namespace PassengerClasses
 {
     // A fingerprint of what a game method does, for a hook that stands in for it: the method's own instructions read by name (each opcode, the text
-    // of each string, the owner and name of each method, field or type it names, each number), never by metadata token, because the tokens move
+    // of each string, the declaring type and name of each method, field or type it names, each number), never by metadata token, because the tokens move
     // whenever the game's dll is rebuilt and the instructions may not have. BCL only. A different fingerprint means the game's method changed and
     // the hook stays off.
     internal static class Fingerprint

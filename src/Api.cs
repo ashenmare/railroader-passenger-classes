@@ -21,6 +21,10 @@ namespace PassengerClasses
         internal static Func<List<object>> CarSource, CompatCarSource, StationSource;
         internal static Func<double> NowSource;     // the game clock in seconds, set at mod load (a game type stays out of this class)
         internal static Func<bool> HostSource;
+        // What this mod does with the PassengerBonus car part kind (PackBonus.cs keeps these in step; a game type stays out of this class).
+        internal static string PackState = "off";
+        internal static int PackParts;
+        internal static bool PackBuilder, PackHoursHook;
 
         public static object Read()
         {
@@ -32,7 +36,7 @@ namespace PassengerClasses
                     { "sleeperSharePercent", Logic.SleeperSharePercent }, { "sleeperFarePercent", Logic.SleeperFarePercent }, { "sleeperPricePercent", Logic.SleeperPricePercent },
                     { "observationPercent", Logic.ObservationPercent }, { "sleeperMiles", Logic.SleeperMiles },
                     { "convertParlorPercent", Logic.ConvertParlorPercent }, { "convertSleeperPercent", Logic.ConvertSleeperPercent }, { "mixedCoachParlorPercent", Logic.CoachParlorShare }, { "mixedSleeperParlorPercent", Logic.SleeperParlorShare }, { "heatFarePercent", Logic.HeatFarePercent }, { "fareBase", Logic.FareBase }, { "farePerMile", Logic.FarePerMile }, { "fareCap", Logic.FareCap >= Logic.UnlimitedFareCap ? null : (object)Logic.FareCap }, { "steamHeat", Logic.SteamHeat }, { "fareLine", Logic.FareLine }, { "payBreakdown", Logic.PayBreakdown },
-                    { "readPackFiles", Logic.ReadPackFiles }, { "loungePatience", Logic.LoungePatience }, { "baggageRiders", Logic.BaggageRiders },
+                    { "readPackFiles", Logic.ReadPackFiles }, { "usePackBonuses", Logic.UsePackBonuses }, { "loungePatience", Logic.LoungePatience }, { "baggageRiders", Logic.BaggageRiders },
                     { "loungeHours", Logic.LoungeHours }, { "bagNearCoachLb", Logic.BagNearCoach }, { "bagNearFirstLb", Logic.BagNearFirst }, { "bagNearSleeperLb", Logic.BagNearSleeper },
                     { "bagFarPercent", Logic.BagFarPercent }, { "bagExcessPercent", Logic.BagExcessPercent }, { "bagFeePer100", Logic.BagFeePer100 }, { "bagRackLb", Logic.BagRackLb },
                     { "bagRackParlorLb", Logic.BagRackParlorLb }, { "bagRackSleeperLb", Logic.BagRackSleeperLb }, { "bagLuggageLb", Logic.BagLuggageLb },
@@ -46,6 +50,7 @@ namespace PassengerClasses
                     { "api", Version }, { "feed", Feed }, { "settings", settings }, { "classes", words },
                     { "cars", Rows(CarSource) }, { "stations", Rows(StationSource) },
                     { "today", today }, { "yesterday", yesterday },
+                    { "packBonus", new Dictionary<string, object> { { "state", PackState }, { "partsRead", PackParts }, { "builder", PackBuilder }, { "hoursHook", PackHoursHook } } },
                 };
             }
             catch (Exception e)

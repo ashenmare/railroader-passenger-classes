@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace PassengerClasses
 {
-    // The words of the two readouts (0.2.0), game-free so tests/LogicCheck.cs runs them: the Fare line in a passenger car's window (what the car's fare is
+    // The words of the two readouts, game-free so tests/LogicCheck.cs runs them: the Fare line in a passenger car's window (what the car's fare is
     // made of now) and the breakdown line a stop's payment gets (what each class and the heat paid). Nothing here moves money; the breakdown only
     // names whole dollars that add up to the amount the game paid.
     internal static class Receipt

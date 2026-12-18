@@ -68,6 +68,9 @@ namespace PassengerClasses
             }
             if (typeof(Car).GetMethod("FirePendingKeyValueObservers", pub, null, Type.EmptyTypes, null) == null) return "Car.FirePendingKeyValueObservers";
             if (typeof(AddCars).GetConstructor(new[] { typeof(List<Snapshot.Car>) }) == null) return "AddCars";
+            if (typeof(Car).GetMethod("ApplyEndGearChange", pub, null, new[] { typeof(Car.LogicalEnd), typeof(Car.EndGearStateKey), typeof(bool) }, null) == null) return "Car.ApplyEndGearChange";
+            if (typeof(Car).GetMethod("TryGetAdjacentCar", pub, null, new[] { typeof(Car.LogicalEnd), typeof(Car).MakeByRefType() }, null) == null) return "Car.TryGetAdjacentCar";
+            if (typeof(Car).GetProperty("EndGearA", pub) == null || typeof(Car).GetProperty("EndGearB", pub) == null) return "Car.EndGearA";
             _add = (Func<TrainController, Snapshot.Car, Dictionary<string, IPropertyValue>, int, bool, Car>)Delegate.CreateDelegate(typeof(Func<TrainController, Snapshot.Car, Dictionary<string, IPropertyValue>, int, bool, Car>), add);
             _updateSets = (Action<TrainController, HashSet<Car>>)Delegate.CreateDelegate(typeof(Action<TrainController, HashSet<Car>>), sets);
             return null;
@@ -311,6 +314,8 @@ namespace PassengerClasses
 
         // ---- the swap ----
 
+        // ClientManager.TransactionCommit moves the first AddCars message of a transaction to the front, ahead of any RemoveCars, and the host replays the transaction in that order; StateManager.TransactionScope() is null when no client is connected
+        // Removing a car makes the game break the coupler and hoses at the end of each neighbour that faced it (IntegrationSet.RemoveCars, then IntegrationSetRequestsBreakConnections), a car built from the old one's properties keeps its own end's coupled and hose flags, and IntegrationSet.ValidateConsistency then breaks both ends of a joint whose two sides disagree; Car.ApplyEndGearChange(LogicalEnd, EndGearStateKey, bool), Car.TryGetAdjacentCar(LogicalEnd, out Car) and Car.EndGearA, EndGearB (IsCoupled, IsAirConnected) are public [load]
         // Car.air holds the three reservoirs (BrakeLine, BrakeReservoir, BrakeCylinder) whose public float Pressure is not in the car's properties (TrainController.FillAir sets them the same way); the switch lists are read with SwitchListController.PopulateSnapshot(ref Snapshot) (crew id to entries of car ids) and written with SetSwitchListCarIds(crew, ids, send); removing a car takes it off every list; TrainController.SelectedCar can be set; Car.CoupledTo(LogicalEnd) is the neighbour at an end
         // The car is rebuilt as `plan.To`. True when the twin stands where the car stood. False when the game would not build it: the car is
         // then back as it was (or, if the game would not take even that, a warning says so) and nothing may be charged.
@@ -327,19 +332,25 @@ namespace PassengerClasses
             Dictionary<string, List<string>> lists = ListsWith(id);
             bool selected = ReferenceEquals(tc.SelectedCar, car);
             Car beforeA = car.set == null ? null : car.CoupledTo(Car.LogicalEnd.A), beforeB = car.set == null ? null : car.CoupledTo(Car.LogicalEnd.B);
+            Joint[] joints = JointsOf(car, beforeA, beforeB);   // how each end was joined, read while the old car still stands in its train
             Snapshot.Car twin = original;
             twin.definitionIdentifier = plan.To;
             string failType = null, failText = null;
             bool restored = false;
-            using (StateManager.TransactionScope())
+            // Three transactions, never one: ClientManager.TransactionCommit moves the first AddCars of a transaction ahead of its RemoveCars, so a host that was
+            // told to remove and add one id in the same transaction removes the car it has just been told to add, then meets a car set naming it. The removal
+            // commits alone, then the build, then (only on a failure) the put-back, each step in a transaction of its own.
+            IDisposable removal = StateManager.TransactionScope();
+            try { tc.RemoveCar(id); }
+            finally { removal?.Dispose(); }   // null when no client is connected
+            if (tc.TryGetCarForId(id, out _))
+            {   // the game kept the car (the message was refused): nothing happened
+                if (DebugLog.On) DebugLog.Event(Main.Id, "refit-failed", "car", id, "to", plan.To, "type", "not-removed", "restored", true);
+                Main.WarnOnce("refit-remove", "Passenger Classes: the game would not take the car off the track for its refit; nothing was changed or charged");
+                return false;
+            }
+            using (StateManager.TransactionScope())   // the build alone
             {
-                tc.RemoveCar(id);
-                if (tc.TryGetCarForId(id, out _))
-                {   // the game kept the car (the message was refused): nothing happened
-                    if (DebugLog.On) DebugLog.Event(Main.Id, "refit-failed", "car", id, "to", plan.To, "type", "not-removed", "restored", true);
-                    Main.WarnOnce("refit-remove", "Passenger Classes: the game would not take the car off the track for its refit; nothing was changed or charged");
-                    return false;
-                }
                 try
                 {
                     now = Place(tc, twin, props);
@@ -348,23 +359,30 @@ namespace PassengerClasses
                 catch (Exception e)
                 {
                     failType = e.GetType().Name; failText = PathClean.CleanText(e.Message); now = null;
-                    try
-                    {
-                        if (tc.TryGetCarForId(id, out _)) tc.RemoveCar(id);      // a half-built twin
-                        try { now = Place(tc, original, props); }
-                        catch (Exception)
-                        {   // the road number may still be held by the half-built twin: the car comes back under a new one
-                            if (tc.TryGetCarForId(id, out _)) tc.RemoveCar(id);
-                            Snapshot.Car renumbered = original; renumbered.roadNumber = null;
-                            now = Place(tc, renumbered, props);
-                        }
-                        restored = now != null;
-                    }
-                    catch (Exception) { restored = false; }
                 }
+            }
+            if (failType != null)
+            {
+                try
+                {
+                    IDisposable drop = StateManager.TransactionScope();
+                    try { if (tc.TryGetCarForId(id, out _)) tc.RemoveCar(id); }      // a half-built twin
+                    finally { drop?.Dispose(); }
+                    try { now = PlaceAlone(tc, original, props); }
+                    catch (Exception)
+                    {   // the road number may still be held by the half-built twin: the car comes back under a new one
+                        using (StateManager.TransactionScope()) { if (tc.TryGetCarForId(id, out _)) tc.RemoveCar(id); }
+                        Snapshot.Car renumbered = original; renumbered.roadNumber = null;
+                        now = PlaceAlone(tc, renumbered, props);
+                    }
+                    restored = now != null;
+                }
+                catch (Exception) { restored = false; }
             }
             if (now != null)
             {
+                try { JoinEnds(tc, now, joints); }
+                catch (Exception e) { Main.WarnOnce("refit-join", "Passenger Classes: a refitted car's couplers and hoses could not be put back: " + PathClean.CleanText(e.Message)); }
                 try
                 {
                     now.air.BrakeLine.Pressure = line; now.air.BrakeReservoir.Pressure = reservoir; now.air.BrakeCylinder.Pressure = cylinder;
@@ -395,11 +413,65 @@ namespace PassengerClasses
             return true;
         }
 
+        // How one end of the car was joined before the swap: the neighbour (null when not coupled) and whether the hoses were connected.
+        private sealed class Joint
+        {
+            internal string Near;
+            internal bool Air;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Joint[] JointsOf(Car car, Car beforeA, Car beforeB)
+        {
+            var joints = new Joint[2];
+            try
+            {
+                if (beforeA != null) joints[0] = new Joint { Near = beforeA.id, Air = Gear(car, Car.LogicalEnd.A).IsAirConnected };
+                if (beforeB != null) joints[1] = new Joint { Near = beforeB.id, Air = Gear(car, Car.LogicalEnd.B).IsAirConnected };
+            }
+            catch (Exception) { }
+            return joints;
+        }
+
+        private static Car.LogicalEnd Flip(Car.LogicalEnd end) => end == Car.LogicalEnd.A ? Car.LogicalEnd.B : Car.LogicalEnd.A;
+        private static Car.EndGear Gear(Car c, Car.LogicalEnd end) => end == Car.LogicalEnd.A ? c.EndGearA : c.EndGearB;
+
+        // Removing the old car made the game break the coupler and hoses at the neighbour's end (IntegrationSet.RemoveCars), while the new car was built from the
+        // old one's properties and still says coupled: the two sides disagree, and the game's consistency check then breaks the joint. So each end that was
+        // coupled is coupled again, the way the game's own MoveCarCoupleTo does it (ApplyEndGearChange after UpdateSets) but on the neighbour's side alone: the
+        // new car's own end already says what it did (its properties are the old car's, which UpdateSets does not change). The hoses as they were; anglecocks
+        // are left alone (the removal does not touch them). Its own transaction, after the car is on the track, so a client gets the changes after the car itself.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void JoinEnds(TrainController tc, Car now, Joint[] joints)
+        {
+            IDisposable scope = null;
+            try
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    Joint j = joints[i];
+                    if (j == null) continue;
+                    Car.LogicalEnd end = i == 0 ? Car.LogicalEnd.A : Car.LogicalEnd.B;
+                    if (!tc.TryGetCarForId(j.Near, out Car n) || !now.TryGetAdjacentCar(end, out Car adj) || !ReferenceEquals(adj, n)) continue;   // not next to it again: nothing to join
+                    Car.LogicalEnd far = Flip(end);
+                    if (scope == null) scope = StateManager.TransactionScope();
+                    if (!Gear(n, far).IsCoupled) n.ApplyEndGearChange(far, Car.EndGearStateKey.IsCoupled, true);
+                    if (Gear(n, far).IsAirConnected != j.Air) n.ApplyEndGearChange(far, Car.EndGearStateKey.IsAirConnected, j.Air);
+                }
+            }
+            finally { scope?.Dispose(); }   // null when no client is connected
+        }
+
         private static bool Same(Car now, Car.LogicalEnd end, Car before)
         {
             Car after;
             try { after = now.set == null ? null : now.CoupledTo(end); } catch (Exception) { return false; }      // a car the game has in no train
             return ReferenceEquals(after, before);
+        }
+
+        private static Car PlaceAlone(TrainController tc, Snapshot.Car snapshot, Dictionary<string, IPropertyValue> props)
+        {
+            using (StateManager.TransactionScope()) return Place(tc, snapshot, props);
         }
 
         // One car onto the track from a snapshot, the way RebuildCars does it, with the clients told in the order they need: the car first

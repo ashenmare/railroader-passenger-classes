@@ -9,7 +9,7 @@ using UI.CarInspector;
 
 namespace PassengerClasses
 {
-    // The Fare line (0.2.0): one row on the game's own Passenger tab of a passenger car's window saying what the car's fare is made of now, e.g. "Sleeper +250%,
+    // The Fare line: one row on the game's own Passenger tab of a passenger car's window saying what the car's fare is made of now, e.g. "Sleeper +250%,
     // heated +4%". Optional, like the station columns: its own resolve, its own latch, and a game version without a member it needs just has no row.
     // It is the host's own row (the figures are the host's: the fare settings, the class of each model and the heat the boarding and fares run on, as the station
     // columns are); a joined client has the game's window as it is. Nothing is saved, nothing is polled: the row is one of the game's Periodic fields, read while the

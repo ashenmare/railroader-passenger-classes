@@ -36,7 +36,7 @@ namespace PassengerClasses
             return null;
         }
 
-        // ---- the mixed twins (0.4.0): one car, two classes ----
+        // ---- the mixed twins: one car, two classes ----
         // Coach-Parlor (a parlor section and a coach section) on each stock coach the first-class twins are built from, and Sleeper-Parlor (a sleeper section and a
         // parlor section) on the Palace Car. Own prefixes, and a list of their own: Logic.Cars is the one-class twins, which the refit, the pricing of those and the
         // Data.rl check read, so the mixed cars are not in it. Ids are permanent once posted (a save names them).
@@ -112,7 +112,12 @@ namespace PassengerClasses
         // The seats of a converted model: its seats times the class's percent, rounded down, at least one (as the twins' Data.rl does).
         internal static int ConvertedSeats(int seats, int percent) => Math.Max(1, (int)((long)seats * Clamp(percent, MinConvertPercent, MaxConvertPercent) / 100));
         // Pack files are read unless the player turns it off. The two round-2 switches are kept and shown, and nothing reads them yet.
-        internal static bool ReadPackFiles = true, LoungePatience, BaggageRiders;
+        internal static bool ReadPackFiles = true, LoungePatience;
+        // The baggage riders rule: the setting, and off whatever the setting says while Legos Better Passenger is loaded (it does baggage itself; both would stack). BaggageSetting is the player's own switch.
+        internal static bool BaggageSetting, BaggageOff;
+        internal static bool BaggageRiders => BaggageSetting && !BaggageOff;
+        // Pack author bonuses: the fare and waiting-time bonuses car packs put on their coaches (PackBonus.cs reads them, the rules are below). On by default.
+        internal static bool UsePackBonuses = true;
         // The car right-click menu's class entries (off by default: the game's menu stands). Classes already chosen work either way.
         internal static bool ClassMenu;
 
@@ -145,11 +150,12 @@ namespace PassengerClasses
         internal static int Clamp(int v, int lo, int hi) => v < lo ? lo : v > hi ? hi : v;
 
         internal static void Apply(int share, int fare, int price, int sleeperShare, int sleeperFare, int sleeperPrice,
-                                   int observation, int sleeperMiles, bool readPackFiles, bool loungePatience, bool baggageRiders)
+                                   int observation, int sleeperMiles, bool readPackFiles, bool loungePatience, bool baggageRiders, bool usePackBonuses)
         {
             ObservationPercent = Clamp(observation, MinObservationPercent, MaxObservationPercent);
             SleeperMiles = Clamp(sleeperMiles, MinSleeperMiles, MaxSleeperMiles);
-            ReadPackFiles = readPackFiles; LoungePatience = loungePatience; BaggageRiders = baggageRiders;
+            ReadPackFiles = readPackFiles; LoungePatience = loungePatience; BaggageSetting = baggageRiders;
+            UsePackBonuses = usePackBonuses;
             SharePercent = Clamp(share, MinSharePercent, MaxSharePercent);
             FarePercent = Clamp(fare, MinFarePercent, MaxFarePercent);
             PricePercent = Clamp(price, MinPricePercent, MaxPricePercent);
@@ -340,7 +346,7 @@ namespace PassengerClasses
             return (int)Math.Round(v);
         }
 
-        // ---- the coach fare (0.3.0) ----
+        // ---- the coach fare ----
         // The game's coach fare is $1 up to 2 miles, then linear to $8 at 50 miles, then $8. Three settings own it now: the fare at 2 miles and under, the dollars
         // a mile past 2, and a cap (the last step of its slider, 51, is Unlimited). The defaults (1, 7/48, 8) are the game's own, whole dollars like the game's.
         // fare = Round(base + perMile x max(0, miles - 2)), held to the cap unless it is Unlimited.
@@ -460,7 +466,7 @@ namespace PassengerClasses
         // The extra a first-class rider pays over the fare the game worked out for them (that fare, observation bonus included).
         internal static double Extra(double gameFare, int farePercent) => gameFare * (Clamp(farePercent, MinFarePercent, MaxFarePercent) - 100) / 100.0;
 
-        // ---- the heat fare (0.2.0) ----
+        // ---- the heat fare ----
         // With Realistic Steam and Fuel Use's passenger heat on, a car's fare moves with the weather. How cold it is, from 0 (60 F and above) to 1 (20 F and
         // below), linear between. An UNHEATED car earns less by its class's cut times that; a HEATED car earns a little more by half of the sourced
         // bonus times that (the dig's option B at half strength: sleeper 10, parlor 6, coach 4). The percents are of the car's whole fare (the game's fare
@@ -479,7 +485,7 @@ namespace PassengerClasses
         internal static bool SteamHeat = true;
         internal static void ApplySteamHeat(bool on) { SteamHeat = on; }
 
-        // The two readouts (0.2.0): the Fare line in the car window and the breakdown line a stop's payment gets. Each its own switch, on by default; neither moves any money.
+        // The two readouts: the Fare line in the car window and the breakdown line a stop's payment gets. Each its own switch, on by default; neither moves any money.
         internal static bool FareLine = true, PayBreakdown = true;
         internal static void ApplyReadouts(bool fareLine, bool payBreakdown) { FareLine = fareLine; PayBreakdown = payBreakdown; }
 
@@ -547,5 +553,189 @@ namespace PassengerClasses
         // The ledger line: the extras added up and rounded up to whole dollars, as the game rounds its own batch.
         // (A heat cut makes the sum negative: it rounds toward zero, the same rounding up.)
         internal static int Dollars(double extra) => (int)Math.Ceiling(extra - 1e-9);
+
+        // ---- pack author bonuses ----
+        // A car pack can put parts of kind PassengerBonus on a car (PackBonus.cs reads them as plain JSON values). A part says: a bonus kind (0 a fare multiplier, 1 a multiplier of the
+        // riders' waiting time, 2 extra hours of waiting), the amount, a scope (0 the whole train, 1 this car only) and requirements that must all hold. What is worked out here needs no
+        // game type: a part from plain values, whether it holds, and what it adds. A part that is not as written is not guessed at: it does not apply (PackPart.Valid false).
+        // Not served: kind 1 (this mod has no rule that multiplies waiting time) and any requirement of type 5, hours aboard (the game does not give the fare the rider's boarding time).
+        internal const int PackKindFare = 0, PackKindWaitMultiplier = 1, PackKindHours = 2, PackScopeTrain = 0, PackScopeCar = 1;
+
+        internal sealed class PackReq
+        {
+            internal int Type, Comparison;     // type 0 none, 1 cars in the train, 2 cars of this car's type, 3 hour of the day, 4 trip miles, 5 hours aboard; comparison 0 none, 1 <, 2 <=, 3 =, 4 >=, 5 >
+            internal double Value;
+        }
+
+        internal sealed class PackPart
+        {
+            internal bool Valid;
+            internal string Why = "";          // when not valid: a short word for the debug log
+            internal int Kind, Scope;
+            internal double Amount;
+            internal PackReq[] Requirements = new PackReq[0];
+            // Valid, but this mod has no rule for it: kind 1, or a requirement it cannot be given the figure for.
+            internal bool NotServed;
+            internal bool Applies => Valid && !NotServed;
+            internal bool NeedsMiles, NeedsHour, NeedsTypeCount, NeedsCarCount;
+        }
+
+        private static PackPart Bad(string why) => new PackPart { Valid = false, Why = why };
+
+        // A whole number as the JSON gave it: a long, a double with no fraction, or a string of digits. Anything else is not a whole number.
+        internal static bool WholeOf(object v, out int n)
+        {
+            n = 0;
+            if (v is long l) { if (l < int.MinValue || l > int.MaxValue) return false; n = (int)l; return true; }
+            if (v is int i) { n = i; return true; }
+            if (v is double d) { if (double.IsNaN(d) || double.IsInfinity(d) || d != Math.Floor(d) || d < int.MinValue || d > int.MaxValue) return false; n = (int)d; return true; }
+            if (v is string s)
+            {
+                if (s.Length == 0 || s.Length > 9) return false;
+                int acc = 0;
+                for (int k = 0; k < s.Length; k++) { if (s[k] < '0' || s[k] > '9') return false; acc = acc * 10 + (s[k] - '0'); }
+                n = acc; return true;
+            }
+            return false;
+        }
+
+        // A finite number as the JSON gave it: a long, a double, or a string that is a plain number (invariant culture).
+        internal static bool NumberOf(object v, out double x)
+        {
+            x = 0;
+            if (v is long l) { x = l; return true; }
+            if (v is int i) { x = i; return true; }
+            if (v is double d) { if (double.IsNaN(d) || double.IsInfinity(d)) return false; x = d; return true; }
+            if (v is string s)
+            {
+                if (s.Length == 0 || s.Length > 40) return false;
+                if (!double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double p) || double.IsNaN(p) || double.IsInfinity(p)) return false;
+                x = p; return true;
+            }
+            return false;
+        }
+
+        // One part from plain values: amount, scope (appliesTo) and kind (bonusKind) as the JSON gave them (a long, a double, a string or null), and the requirements: null when the part has
+        // none (missing or null), an object[] of items (each an object[3] of type, comparison, value, or null when the item was not an object) when it is a list, anything else when it is not a list.
+        internal static PackPart PackPartFrom(object amount, object appliesTo, object bonusKind, object requirements)
+        {
+            if (!WholeOf(bonusKind, out int kind) || kind < 0 || kind > 2) return Bad("kind");
+            if (!WholeOf(appliesTo, out int scope) || scope < 0 || scope > 1) return Bad("scope");
+            if (!NumberOf(amount, out double amt)) return Bad("amount");
+            PackReq[] reqs = new PackReq[0];
+            bool notServed = kind == PackKindWaitMultiplier;
+            bool miles = false, hour = false, ofType = false, cars = false;
+            if (requirements != null)
+            {
+                object[] list = requirements as object[];
+                if (list == null) return Bad("requirements");
+                reqs = new PackReq[list.Length];
+                for (int k = 0; k < list.Length; k++)
+                {
+                    object[] item = list[k] as object[];
+                    if (item == null || item.Length != 3) return Bad("requirement");
+                    if (!WholeOf(item[0], out int type) || type < 0 || type > 5) return Bad("requirementType");
+                    if (!WholeOf(item[1], out int cmp) || cmp < 0 || cmp > 5) return Bad("comparisonType");
+                    double val = 0;
+                    if (type != 0 && cmp != 0 && !NumberOf(item[2], out val)) return Bad("requirementValue");
+                    reqs[k] = new PackReq { Type = type, Comparison = cmp, Value = val };
+                    if (type == 5) notServed = true;
+                    if (type == 0 || cmp == 0 || type == 5) continue;
+                    if (type == 4) miles = true;
+                    else if (type == 3) hour = true;
+                    else if (type == 2) ofType = true;
+                    else cars = true;
+                }
+            }
+            return new PackPart { Valid = true, Kind = kind, Scope = scope, Amount = amt, Requirements = reqs, NotServed = notServed, NeedsMiles = miles, NeedsHour = hour, NeedsTypeCount = ofType, NeedsCarCount = cars };
+        }
+
+        // Whether one requirement holds. `miles` is NaN when the game could not work the distance out: a miles requirement then does not hold. Type 5 (hours aboard) is never given a figure
+        // here: the part it is on is not served, and a requirement of it does not hold.
+        internal static bool Holds(PackReq r, int carsInTrain, int carsOfType, double hour, double miles)
+        {
+            if (r.Type == 0 || r.Comparison == 0) return true;
+            double x;
+            switch (r.Type)
+            {
+                case 1: x = carsInTrain; break;
+                case 2: x = carsOfType; break;
+                case 3: x = hour; break;
+                case 4: if (double.IsNaN(miles)) return false; x = miles; break;
+                default: return false;
+            }
+            switch (r.Comparison)
+            {
+                case 1: return x < r.Value;
+                case 2: return x <= r.Value;
+                case 3: return Math.Abs(x - r.Value) <= 0.0001;
+                case 4: return x >= r.Value;
+                case 5: return x > r.Value;
+                default: return true;
+            }
+        }
+
+        // Whether the part applies to a rider of the car being served: served and valid, in scope (the whole train, or its own car only when `onThisCar`), every requirement holding.
+        internal static bool PackApplies(PackPart p, bool onThisCar, int carsInTrain, int carsOfType, double hour, double miles)
+        {
+            if (p == null || !p.Applies) return false;
+            if (p.Scope == PackScopeCar && !onThisCar) return false;
+            for (int k = 0; k < p.Requirements.Length; k++) if (!Holds(p.Requirements[k], carsInTrain, carsOfType, hour, miles)) return false;
+            return true;
+        }
+
+        // What one applying part adds: a fare part (kind 0) adds its amount minus 1 to the multiplier, an hours part (kind 2) its amount in hours. Bonuses add to each other and to the
+        // multiplier; they never multiply each other (1.2 and 1.05 give +0.25).
+        internal static double PackContribution(PackPart p, int kind) => p.Kind != kind ? 0 : kind == PackKindFare ? p.Amount - 1.0 : p.Amount;
+
+        // The multiplier the game uses for a rider: what it was handed plus the pack extra, never below 0 (the only limit).
+        internal static float PackMultiplier(float multiplier, double extra) => (float)Math.Max(0.0, multiplier + extra);
+
+        // The hours a rider's waiting time is moved on by: the sum, never below 0.
+        internal static double PackHours(double sum) => sum < 0 || double.IsNaN(sum) ? 0 : sum;
+
+        // ---- the pack author hours for riders aboard (PackHours.cs) ----
+        // The game drops a rider group aboard a car once its boarding time is more than 4 hours old (PassengerExpiration.ExpirationTimeInGameHours). A group aboard a car to which H extra
+        // hours apply is to last 4 + H hours instead: on each tick of the game's expiry its boarding time moves forward by tick x H / (4 + H), so its age grows at 4 / (4 + H) of the clock's
+        // rate and reaches 4 hours after 4 + H hours. All figures are game seconds, except the hours.
+        internal const double PackExpiryHours = 4.0;
+        // A gap between two ticks of more than this many game seconds is the clock jumping (a sleep, a time skip, the time command): no allowance (the game ticks every 60 s).
+        internal const double PackMaxTickGap = 120.0;
+
+        // A plain positive number: not NaN, not infinite, above 0.
+        private static bool PlainPositive(double x) => x > 0 && !double.IsInfinity(x);
+
+        // The WHOLE seconds the tick that ends at `now` adds: a boarding time is kept in whole seconds, and a share cut down to a whole second on every tick would lose up to a second
+        // a tick (riders would give up minutes early, and nothing would say so). So the share is counted on the clock itself: the whole seconds of now x share less the whole seconds of
+        // the tick's start x share. Tick after tick those add up to the exact share of the time passed, to within one second in all, whatever the ticks' lengths.
+        internal static double PackWholeCredit(double now, double tickSeconds, double hours, double expiryHours)
+        {
+            if (!PlainPositive(tickSeconds) || !PlainPositive(hours) || !PlainPositive(expiryHours) || double.IsNaN(now) || double.IsInfinity(now)) return 0;
+            double share = hours / (expiryHours + hours);
+            double credit = Math.Floor(now * share) - Math.Floor((now - tickSeconds) * share);
+            return credit > 0 ? credit : 0;
+        }
+
+        // The new boarding time of a group aboard: forward by the tick's share, tickSeconds x hours / (expiryHours + hours) in whole seconds (PackWholeCredit; `cap` is the clock now, the
+        // end of the tick), never past `cap` and never backward. Anything that is not a plain positive number in tickSeconds, hours or expiryHours changes nothing, and a boarding time
+        // not before the cap changes nothing.
+        internal static double PackAllowance(double boarded, double cap, double tickSeconds, double hours, double expiryHours)
+        {
+            if (!PlainPositive(tickSeconds) || !PlainPositive(hours) || !PlainPositive(expiryHours)) return boarded;
+            if (double.IsNaN(boarded) || double.IsNaN(cap) || !(boarded < cap)) return boarded;
+            double moved = boarded + PackWholeCredit(cap, tickSeconds, hours, expiryHours);
+            if (double.IsNaN(moved) || moved < boarded) return boarded;
+            return moved < cap ? moved : cap;
+        }
+
+        // The seconds a tick pays for: none when there was no tick before (the first tick of a world, NaN), none when the clock went backward or jumped (a gap over PackMaxTickGap),
+        // else the time since the last tick. A sleep or a time skip gives no allowance.
+        internal static double PackTick(double lastTick, double now)
+        {
+            if (double.IsNaN(lastTick) || double.IsNaN(now) || double.IsInfinity(lastTick) || double.IsInfinity(now)) return 0;
+            double gap = now - lastTick;
+            if (!(gap > 0) || gap > PackMaxTickGap) return 0;
+            return gap;
+        }
     }
 }

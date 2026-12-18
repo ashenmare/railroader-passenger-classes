@@ -2,7 +2,7 @@
 
 **Nexus Mods** https://www.nexusmods.com/railroader/mods/2412
 
-This is the source of Passenger Classes 0.4.3. The ready-made zip is on the Nexus page.
+This is the source of Passenger Classes 0.5.5. The ready-made zip is on the Nexus page.
 
 Built for Railroader 0.6.3.
 
@@ -199,6 +199,56 @@ hold 56 x 60 = 3,360. Long runs and sleepers still want a baggage car or a combi
 The bags are counted from the riders aboard each time a car is served, as averages. Nothing is saved, and the game's own dropping of expired
 riders is counted from the next service. Bags follow the class of the car a rider is in, not the class they wanted.
 
+## Pack author bonuses
+Some car packs give their coaches a bonus. The pack "ASLW Heavyweight Coaches" is one. The bonus is a part of kind PassengerBonus on the car, and the
+game does not know that kind. The game refuses a whole pack that has a part it does not know, so without a mod that teaches it the kind, every car of
+such a pack is missing. Passenger Classes teaches the game the kind, so "ASLW Heavyweight Coaches" loads and works with Passenger Classes and no other
+mod. Legos Better Passenger works beside this mod (see the next section).
+Restart the game after you change the mod list.
+"Use pack author bonuses" in the settings (on by default) decides whether the bonuses apply. Off, the cars still load and the bonuses do nothing.
+Only the host works fares and waiting, so the host's setting decides in multiplayer. A joined client's own setting changes no money.
+- A part says what it gives, to whom, and when. What it gives is a fare multiplier or extra hours of waiting. It applies to the whole train the car is
+  coupled in, or to the riders of that car only. It can ask that the train has a number of cars, that it has a number of cars of this car's type, that
+  the game clock is inside some hours of the day, or that the trip is a number of miles. All of what it asks must hold.
+- How fares combine. A rider's fare is the coach fare for the miles times (the observation bonus plus the pack bonuses that apply). Bonuses add to each
+  other and to the observation bonus, they do not multiply each other. A part's amount counts as the amount minus 1, so 1.2 adds 0.2 and 0.9 takes off 0.1.
+  The first-class and sleeper extras are taken on that fare, as they are on the observation bonus. The only limit is that the multiplier is never below 0.
+  Worked example: a coach rider on a trip of 50 miles or more has a $8 fare. The train has an observation car at its end (1.2), one coach with a part of
+  1.2 for the whole train and another with a part of 1.05 for the whole train. The multiplier is 1.2 + 0.2 + 0.05 = 1.45, so the rider pays $8 x 1.45 =
+  $11.60. A first-class car's riders in the same train, at the default 200%, pay that $11.60 plus the same again.
+- Extra hours of waiting go to the riders aboard. The game drops a group of riders aboard a car once they have been aboard for more than 4 hours. For a car
+  to which extra hours apply, this mod slows that clock, so its riders give up after 4 hours plus the extra instead. With 2 extra hours a group that boards at
+  8 o'clock is dropped just after 14 o'clock and not just after 12. A sleep, a time skip or the time command gives no extra, so riders who boarded before one
+  are dropped as the game drops them. Riders waiting on a platform to change trains get nothing from this. They are not aboard, and the lounge rule is its
+  own, older feature. If Patient Passengers is installed too, its credit for the miles run adds on top of this, because both only move the time forward.
+  No wait is moved past now. Only the host does this. The feed's packExtraHours says how many extra hours a car's riders have now.
+- Not served. A part that multiplies the riders' waiting time does nothing here, this mod has no rule for it. A part with a requirement on the hours the rider
+  has been aboard does nothing either, since the game does not give the fare the time a rider boarded. A part this mod cannot read (a number that is not a
+  number, an unknown kind, a bad requirement) does nothing and the car still loads. Each car with such a part gets one line in the game's log that says so.
+- Only the game shows whether the bonuses are what the pack's author meant. Seen in the game (debug logs of 12-15, ASLW Heavyweight Coaches): the pack's parts read, a payment with a bonus in it, and extra waiting hours added. Not seen: the setting turned off.
+
+## Legos better passenger
+Legos Better Passenger (legotrainman) replaces one step of the game's boarding: its patch on PassengerStop.LoadOne sends the game's one call to the private
+AllocateWaitingPassengersForDestinations to its own static copy of it. The boarding rules of Passenger Classes (the class shares, the seats held back for
+first class and sleeper riders, the sections of the Coach-Parlor and Sleeper-Parlor cars, the day book and fare bookkeeping that follows a boarding) hook that
+private method, so up to 0.5.4 they never ran with Legos loaded.
+From 0.5.5 the mod looks for Legos' copy (LegosBetterPassenger.PassengerStopLoadOnePatch.AllocateWaitingPassengersForDestinations) and puts the same hooks on it.
+The hooks go on once and stay until the game restarts, like the others. The game's log says which step the rules run on, once a load.
+- The copy is found by its class and method name, and its parameters are checked first (the stop, the room, the destinations, three out values, the car). The
+  Legos 1.0.3 dll has exactly these. If a Legos version has another shape, or the class can't be found, the boarding rules stay off, the log says so once, and
+  fares, seats and menus go on. The game's own boarding then runs, with Legos' baggage.
+- Baggage riders are off while Legos is loaded, whatever the setting says, since Legos does baggage itself and both would stack. The log says so once when the
+  setting was on. The setting itself is left as it is.
+- Legos reads the PassengerBonus parts itself. "Use pack author bonuses" and the pack hours do nothing while it is loaded, and this mod does not register the kind.
+- The day book's hook on expiring riders now runs ahead of other mods' hooks on that method, so Legos' expiry hook (which skips the game's own method) does not
+  keep the day book from counting.
+- The Auto Engineer's hold at a stop asks the same rule beside Legos as without it.
+- Seen in the game (12-17, Legos 1.0.3 with Library of Stuff 1.0.0, on a copy of a running railroad): the log names Legos' step, riders board coaches inside
+  it with the first-class seats held back, parlor riders pay the parlor fare, and the stop's breakdown line is posted. Without Legos the same copy boards on
+  the game's step and the mod reads the PassengerBonus parts itself.
+- Not seen in the game yet: sleeper cars and the Coach-Parlor and Sleeper-Parlor sections beside Legos, the baggage setting on beside Legos, Legos ticked
+  in the middle of a world (the rules start at the next world load), the expiring-riders hook, and the Auto Engineer's hold at a stop.
+
 ## For car modellers
 Put a file named PassengerClasses.json beside your pack's Definitions.json. Never put anything for this mod inside Definitions.json: a
 component the game does not know rejects the whole pack for players without the mod.
@@ -220,7 +270,7 @@ right-click menu (once "Change car classes" is on). Only cars of the pack the fi
 SETTINGS (Preferences > Mods, all take effect at once except the seats)
 The coach fare: short trips, each mile past 2, and the most (Unlimited at the top).
 Change car classes (right-click menu). Refit labor and its minimum. First-class riders, fare and car price. The share of its seats a coach keeps made a parlor or a sleeper. Sleeper riders, fare, car price and shortest trip. The observation bonus. Reading pack files. The
-Steam heat and Cold-weather fares. The Fare line and the fare breakdown switches. Lounge switch and its extra hours. The baggage switch, the bags by fare and class, the share bringing double, the fee, the racks by class and the luggage area. Also "Debug log (for bug reports)" (see DEBUG LOG).
+Use pack author bonuses. Steam heat and Cold-weather fares. The Fare line and the fare breakdown switches. Lounge switch and its extra hours. The baggage switch, the bags by fare and class, the share bringing double, the fee, the racks by class and the luggage area. Also "Debug log (for bug reports)" (see DEBUG LOG).
 
 ## Debug log
 The "Debug log (for bug reports)" setting is one switch for every ashenmare mod that has it: turn it on in any of them and
@@ -263,11 +313,34 @@ train rows. The railroad's totals are always whole, and the day says when the ro
   turn the car around, or put platformAtOtherEnd in its file entry.
 - Not tested in multiplayer.
 
+## Changing mods in game
+Unticking Passenger Classes in Manage Mods (or changing any mod) switches it off, but its hooks stay in the game until the game restarts. Taking them out while the game runs is what crashed it, so it never does. Restart the game for a clean unload.
+
 ## Removing it
 Sell your first-class, sleeper, Coach-Parlor and Sleeper-Parlor cars first. A car whose definition is missing is dropped when the game loads and is gone after the next
 save, with a message from the game. The rest of the save is unaffected. Class choices and settings stay in the mod's folder.
 
 ## Changes
+0.5.5:
+Added: works alongside Legos Better Passenger: the class boarding rules run inside its passenger step.
+Added: the game's log says which passenger step the boarding rules run on.
+Changed: baggage riders are off while Legos Better Passenger is loaded.
+Changed: the day book's hook on expiring riders runs ahead of other mods' hooks on that method.
+0.5.4:
+Changed: the tooltip of "Use pack author bonuses" is one short sentence.
+Changed: the README says Legos Better Passenger does not work beside this mod.
+Changed: the log warning for three failed reads of pack parts says the feature stays off until the mod is loaded again.
+0.5.3:
+Changed: Passenger Classes' hooks now go on once and stay until the game restarts. A mod reload switches the mod off and on again and takes no hook off.
+0.5.2:
+Changed: after a refit, the neighbour cars' couplers and air hoses are put back in a step of their own.
+0.5.1:
+Changed: a refit removes the car, builds the new one and, only if that fails, puts the old one back, each in its own step.
+0.5.0:
+Added: the PassengerBonus car part kind, so car packs that carry it load with this mod alone.
+Added: the setting Use pack author bonuses, on by default, which applies those parts as a fare multiplier and as extra waiting hours for the riders aboard.
+Added: the debug log shows the pack bonus decision, each payment a bonus changed, and each car's parts.
+Added: the feed says what this mod does with the kind.
 0.4.3:
 Added: Coach-Parlor cars, one car with a parlor section and a coach section.
 Added: a Sleeper-Parlor Palace Car, with a sleeper section and a parlor section.

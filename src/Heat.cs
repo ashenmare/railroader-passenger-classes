@@ -4,7 +4,7 @@ using System.Globalization;
 
 namespace PassengerClasses
 {
-    // The heat fare's weather (0.2.0). Realistic Steam and Fuel Use's feed says, for each car with a steam line, whether an engine heats it
+    // The heat fare's weather. Realistic Steam and Fuel Use's feed says, for each car with a steam line, whether an engine heats it
     // and the air it was worked at; the rule itself is Logic.HeatPercent. Read through Mod Feeds by name, no reference to that mod.
     // Without the feed, with its passenger heat off, or for a car it does not list, there is no effect: fares are exactly as without this file.
     // Game-free (plain strings and numbers), so tests/LogicCheck.cs runs it against a fixture feed. The answer is kept for a couple of seconds:

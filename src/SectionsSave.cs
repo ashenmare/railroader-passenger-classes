@@ -7,7 +7,7 @@ using Model;
 
 namespace PassengerClasses
 {
-    // The section book of a mixed car, saved with the car (0.4.0). The car's own key-value object is what the game saves per car and sends to a joined player, so a note in it
+    // The section book of a mixed car, saved with the car. The car's own key-value object is what the game saves per car and sends to a joined player, so a note in it
     // rides in the save and over the network with no save format of ours: one string under the key below, the text of Sections.Encode. Same way as Conductor's
     // and Realistic Steam and Fuel Use's per-car keys. Host only: the host boards and fares, so only the host reads and writes it; a client's copy is the game's to carry and nothing
     // here looks at it. Written when the book changed, once at the end of the car's step (ServeFinalizer), never per boarding or per frame; an equal text sends nothing (the game's

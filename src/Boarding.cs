@@ -162,7 +162,7 @@ namespace PassengerClasses
             return null;
         }
 
-        // The day book's own game members (CHECKS C22, C23, C24): resolved apart from the boarding's, so a game version that lacks one loses the day
+        // The day book's own game members: resolved apart from the boarding's, so a game version that lacks one loses the day
         // book alone (Daily.Unavailable, the feed says so) and never the boarding or the fares. Null when all are there, else the first missing member.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static string ResolveDaily() => ResolveDailyOn(typeof(PassengerStop), typeof(Car), typeof(TimeWeather), typeof(GameDateTime), typeof(GameDateTime));
@@ -199,6 +199,96 @@ namespace PassengerClasses
             h.Patch(al, prefix: new HarmonyMethod(typeof(Boarding), nameof(AllocatePrefix)), postfix: new HarmonyMethod(typeof(Boarding), nameof(AllocatePostfix)));
         }
 
+
+        // ---- Legos Better Passenger ----
+        // Legos' transpiler on PassengerStop.LoadOne sends the game's one call to the private AllocateWaitingPassengersForDestinations to its own static copy, so the hooks above
+        // never fire beside it. When that mod is loaded the same prefix and postfix go on its copy instead, through the two wrappers below. The copy is found by type and method
+        // name and its whole signature is checked first; anything else and the boarding rules stay off (LegosOff) with one warning. Nothing here throws into the game.
+        // Legos Better Passenger 1.0.3's LegosBetterPassenger.PassengerStopLoadOnePatch has a private static int AllocateWaitingPassengersForDestinations(PassengerStop, int, HashSet<string>, out string, out string, out GameDateTime, Car): the game's private instance method with the stop first and the car last (its transpiler checks that, then pushes the car), and LoadOne is its one caller [load]
+        internal const string LegosAssembly = "LegosBetterPassenger", LegosType = "LegosBetterPassenger.PassengerStopLoadOnePatch", LegosMethod = "AllocateWaitingPassengersForDestinations";
+        internal const string PathGame = "game", PathLegos = "legos", PathPending = "pending", PathOff = "off";
+        // Which copy the boarding rules ride on: "game" (the game's method), "legos" (Legos' copy, hooked), "pending" (Legos is loaded and its dll not seen yet: tried again at the world load), "off" (could not hook).
+        internal static string BoardPath = PathGame;
+        internal static bool LegosOff => BoardPath == PathPending || BoardPath == PathOff;
+        private static MethodInfo _legosCopy;
+
+        // The copy on `holder` (Legos' class), or null with the reason. The parameters are checked by type and direction, never by name.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static MethodInfo ResolveLegosCopy(Type holder, out string why)
+        {
+            why = null;
+            if (holder == null) { why = LegosType + " not found"; return null; }
+            const BindingFlags all = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            MethodInfo found = null; int count = 0;
+            foreach (MethodInfo m in holder.GetMethods(all)) if (m.Name == LegosMethod) { found = m; count++; }
+            if (count != 1) { why = LegosMethod + (count == 0 ? " not found" : " is there " + count + " times"); return null; }
+            ParameterInfo[] p = found.GetParameters();
+            Type str = typeof(string);
+            bool ok = found.IsStatic && found.ReturnType == typeof(int) && p.Length == 7
+                && p[0].ParameterType == typeof(PassengerStop) && p[1].ParameterType == typeof(int) && p[2].ParameterType == typeof(HashSet<string>)
+                && p[3].ParameterType == str.MakeByRefType() && p[3].IsOut && p[4].ParameterType == str.MakeByRefType() && p[4].IsOut
+                && p[5].ParameterType == typeof(GameDateTime).MakeByRefType() && p[5].IsOut && p[6].ParameterType == typeof(Car);
+            if (!ok) { why = LegosMethod + " does not have the expected parameters"; return null; }
+            return found;
+        }
+
+        // The loaded Legos class: the assembly by name in this process, null when it is not (yet) in.
+        private static Type LegosHolder()
+        {
+            foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try { if (a.GetName().Name == LegosAssembly) { Type t = a.GetType(LegosType, false); if (t != null) return t; } }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
+        // Called at mod load (after the main hooks) and again at a world load while the path is pending. `legosLoaded` is the game's answer for the Legos pack id.
+        // Patch once per process: a copy hooked in an earlier load stays hooked and the path is "legos" again without patching. Returns the path.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static string SetupLegos(Harmony h, bool legosLoaded, bool finalTry) => SetupLegosOn(h, legosLoaded, finalTry, LegosHolder());
+
+        // The same on a given class (the game-code checks hand it a stand-in). Never throws.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static string SetupLegosOn(Harmony h, bool legosLoaded, bool finalTry, Type holder)
+        {
+            try
+            {
+                if (_legosCopy != null && PatchOnce.IsIn("legos")) return SetPath(PathLegos, "kept from an earlier load");
+                if (!legosLoaded) return SetPath(PathGame, null);
+                if (holder == null) return finalTry ? Off(LegosType + " not found") : SetPath(PathPending, null);
+                MethodInfo m = ResolveLegosCopy(holder, out string why);
+                if (m == null) return Off(why);
+                if (!PatchOnce.Begin("legos", out string reason, Main.HarmonyId)) return Off(reason ?? "the hook of an earlier load is still on");
+                try
+                {
+                    h.Patch(m, prefix: new HarmonyMethod(typeof(Boarding), nameof(LegosPrefix)), postfix: new HarmonyMethod(typeof(Boarding), nameof(LegosPostfix)));
+                    PatchOnce.Done("legos", Main.HarmonyId); _legosCopy = m;
+                }
+                catch (Exception e) { PatchOnce.Failed("legos", Main.HarmonyId); return Off(PathClean.CleanText(e.Message)); }
+                return SetPath(PathLegos, null);
+            }
+            catch (Exception e) { return Off(e.GetType().Name); }
+        }
+
+        private static string SetPath(string path, string note)
+        {
+            BoardPath = path;
+            if (DebugLog.On) DebugLog.Event(Main.Id, "board-path", "path", path, "note", note ?? "-");
+            return path;
+        }
+
+        private static string Off(string why)
+        {
+            Main.WarnOnce("legos-off", "Passenger Classes: Legos Better Passenger is loaded but its passenger step could not be hooked (" + why + "), so the class boarding rules are off; fares, seats and menus go on");
+            return SetPath(PathOff, why);
+        }
+
+        // The wrappers: Harmony binds a patch's parameters by the original's names and "__instance" means the instance of a non-static original (null here), so these take the
+        // original's parameters by position (__0 the stop, __1 the room, __2 the destinations) and hand them to the game-method hooks unchanged.
+        internal static void LegosPrefix(PassengerStop __0, ref int __1, ref HashSet<string> __2) { if (!Live) return; AllocatePrefix(__0, ref __1, ref __2); }
+        internal static void LegosPostfix(PassengerStop __0, int __result, string __3, string __4) { if (!Live) { _narrowed = false; return; } AllocatePostfix(__0, __result, __3, __4); }
+
         // The day book's own hook (the 13th patch), applied apart from the boarding's: if it won't go on, the day book alone is off (Daily.Unavailable) and the
         // method is left as the game has it. True when it is on. FailDailyPatchForCheck is for the game-code checks: it makes the patch throw.
         internal static bool FailDailyPatchForCheck { get; set; }
@@ -210,12 +300,12 @@ namespace PassengerClasses
             {
                 m = AccessTools.Method(typeof(PassengerStop), "ExpirePassengers", new[] { typeof(GameDateTime) });
                 if (FailDailyPatchForCheck) throw new InvalidOperationException("the check made this patch fail");
-                h.Patch(m, prefix: new HarmonyMethod(typeof(Boarding), nameof(ExpirePrefix)), postfix: new HarmonyMethod(typeof(Boarding), nameof(ExpirePostfix)));
+                h.Patch(m, prefix: new HarmonyMethod(typeof(Boarding), nameof(ExpirePrefix)) { priority = Priority.First }, postfix: new HarmonyMethod(typeof(Boarding), nameof(ExpirePostfix)));
                 return true;
             }
             catch (Exception e)
             {
-                try { if (m != null) h.Unpatch(m, HarmonyPatchType.All, Main.HarmonyId); } catch (Exception) { }
+                // nothing is taken off: a hook left behind is inert behind Daily.Unavailable
                 Main.WarnOnce("daily-patch", "Passenger Classes: the day figures for the feed are off (the riders-who-gave-up hook wouldn't go on: " + PathClean.CleanText(e.Message) + "); boarding and fares go on");
                 if (DebugLog.On) DebugLog.Event(Main.Id, "daily-down", "reason", "patch-threw", "type", e.GetType().Name);
                 return false;
@@ -498,7 +588,8 @@ namespace PassengerClasses
         // does. A call the sections cannot serve leaves nothing to board (the game's loop for the car ends). Every other car goes straight to the one rule, as before.
         internal static void AllocatePrefix(PassengerStop __instance, ref int maximum, ref HashSet<string> destinations)
         {
-            if (_curMixed == 0 || !Live || _cur == null || destinations == null) { AllocateBody(__instance, ref maximum, ref destinations); return; }
+            if (!Live || LegosOff) return;
+            if (_curMixed == 0 || _cur == null || destinations == null) { AllocateBody(__instance, ref maximum, ref destinations); return; }
             _narrowed = false;
             int lower = Sections.UnknownClass(_curMixed);
             try
@@ -525,7 +616,7 @@ namespace PassengerClasses
         private static void AllocateBody(PassengerStop __instance, ref int maximum, ref HashSet<string> destinations)
         {
             _narrowed = false;
-            if (!Live || _cur == null || destinations == null) return;
+            if (!Live || LegosOff || _cur == null || destinations == null) return;
             try
             {
                 FcAt.TryGetValue(__instance, out List<Car> fcCars);
@@ -694,6 +785,7 @@ namespace PassengerClasses
 
         internal static void AllocatePostfix(PassengerStop __instance, int __result, string destinationOut, string originOut)
         {
+            if (!Live || LegosOff) { _narrowed = false; return; }
             if (__result > 0 && _cur != null && Live) Fares.RideBoarded(_cur, originOut ?? __instance.identifier, destinationOut, __result);     // the heat fare's ride book: every boarding, ours or the game's own
             if (__result > 0 && _cur != null && Live && !Daily.Off) DayBoarded(__instance, __result);     // every boarding, ours or the game's own
             if (__result > 0 && _cur != null && Live && _curMixed != 0)
@@ -819,7 +911,7 @@ namespace PassengerClasses
 
         // The engine that leads the serving car's train: the first locomotive from the A end (the stable pick; a train with engines at both ends
         // keeps the one at A), kept for the serve. No locomotive in the coupled cars: no train row (the station and the railroad still count).
-        // Car.IsLocomotive is a public virtual bool (BaseLocomotive: true; a tender is not), Car.id the car's own id and Car.DisplayName its road mark and number; Car.CoupledTo(LogicalEnd) walks the train (C51) [load]
+        // Car.IsLocomotive is a public virtual bool (BaseLocomotive: true; a tender is not), Car.id the car's own id and Car.DisplayName its road mark and number; Car.CoupledTo(LogicalEnd) walks the train
         private static Car _leadFor; private static string _leadId, _leadName;
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Lead(out string id, out string name)
@@ -1010,7 +1102,7 @@ namespace PassengerClasses
                 {
                     // a built-in lounge reads as a coach while the lounge rule is off
                     row["class"] = Classes.Words[m.Cls == Classes.Lounge && m.ClsFrom == 1 && !Logic.LoungePatience ? Classes.Coach : m.Cls]; row["classSource"] = SourceWords[m.ClsFrom]; row["observation"] = m.Obs;
-                    if (pax) { row["seats"] = Seats(c); row["seatsUsed"] = aboard; HeatRow(row, c.id, cls >= 3 ? 1 : cls); }
+                    if (pax) { row["seats"] = Seats(c); row["seatsUsed"] = aboard; row["packExtraHours"] = PackHours.FeedHours(c); HeatRow(row, c.id, cls >= 3 ? 1 : cls); }
                     if (m.BaggageLb >= 0 && Logic.BaggageRiders) row["baggageLb"] = m.BaggageLb;
                     if (Logic.BaggageRiders && (pax || m.Cls != Classes.None)) { Baggage.Read(c, out double used, out double room); row["baggageUsedLb"] = (int)Math.Round(used); row["baggageRoomLb"] = (int)Math.Round(room); row["baggageCompartmentLb"] = (int)Math.Round(Baggage.Compartment(c)); }
                 }

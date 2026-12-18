@@ -43,7 +43,7 @@ namespace PassengerClasses
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static GameDateTime ClockNow() => TimeWeather.Now;
 
-        // A time as the game's clock seconds, for the debug log's line only (GameDateTime.TotalSeconds, CHECKS C24). Never throws: a game version without the member
+        // A time as the game's clock seconds, for the debug log's line only (GameDateTime.TotalSeconds). Never throws: a game version without the member
         // gives NaN in the line and the rule itself goes on.
         private static double SecondsOf(GameDateTime t) { try { return Seconds(t); } catch (Exception) { return double.NaN; } }
         [MethodImpl(MethodImplOptions.NoInlining)]

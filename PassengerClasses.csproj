@@ -7,7 +7,7 @@
     <RootNamespace>PassengerClasses</RootNamespace>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.4.3</Version>
+    <Version>0.5.5</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Passenger Classes</Product>
     <Company>ashenmare</Company>
@@ -35,6 +35,7 @@
     <Reference Include="Railroader.Modding"><HintPath>$(ManagedPath)/Railroader.Modding.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Railroader"><HintPath>$(ManagedPath)/Railroader.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Newtonsoft.Json"><HintPath>$(ManagedPath)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="JsonSubTypes"><HintPath>$(ManagedPath)/JsonSubTypes.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Core"><HintPath>$(ManagedPath)/Core.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine"><HintPath>$(ManagedPath)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UI"><HintPath>$(ManagedPath)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>

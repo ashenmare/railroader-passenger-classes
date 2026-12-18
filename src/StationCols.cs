@@ -248,7 +248,7 @@ namespace PassengerClasses
             return any ? (oldestAll.IntervalString(now, GameDateTimeInterval.Style.Short) ?? "") : "N/A";
         }
 
-        // The game's Longest Wait cell (0.6.2 and 0.6.3 read it the same way): the oldest boarding time of the groups that did not start here, as the
+        // The game's Longest Wait cell: the oldest boarding time of the groups that did not start here, as the
         // game's short interval from now; "N/A" when there is none (riders who began at this stop do not count, so a station of its own riders reads N/A).
         internal static string LongestWait(PassengerStop.WaitingInfo waiting, string stopId, GameDateTime now) =>
             Oldest(waiting, stopId, out GameDateTime oldest) ? (oldest.IntervalString(now, GameDateTimeInterval.Style.Short) ?? "") : "N/A";
